@@ -4,7 +4,7 @@
 const STORAGE_KEY = 'mira_i_papa_v2_static_db';
 const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('mira_i_papa_sync') : null;
 
-const SEED_STORE = {
+export const SEED_STORE = {
   name: 'Мира и папа',
   subtitle: 'Свежие продукты у дома • Доставка за 25–35 мин',
   phone: '+7 (999) 555-01-23',
@@ -14,7 +14,7 @@ const SEED_STORE = {
   workingHours: '08:00 – 23:00'
 };
 
-const SEED_PRODUCTS = [
+export const SEED_PRODUCTS = [
   { id: 'p1', name: 'Помидоры розовые фермерские', category: 'Овощи и фрукты', price: 289, oldPrice: 339, unit: 'кг', weighted: true, step: 0.5, minQty: 0.5, inStock: true, hit: true, emoji: '🍅', accent: '#FEE2E2', image: 'https://images.unsplash.com/photo-1546470427-e26264be0b11?auto=format&fit=crop&w=420&q=80', description: 'Сладкие, мясистые, отбираем вручную' },
   { id: 'p2', name: 'Огурцы хрустящие короткие', category: 'Овощи и фрукты', price: 179, oldPrice: null, unit: 'кг', weighted: true, step: 0.5, minQty: 0.5, inStock: true, hit: false, emoji: '🥒', accent: '#DCFCE7', image: 'https://images.unsplash.com/photo-1604977042946-1eecc30f269e?auto=format&fit=crop&w=420&q=80', description: 'Свежий сбор, ароматные и тонкокожие' },
   { id: 'p3', name: 'Яблоки Гала отборные', category: 'Овощи и фрукты', price: 149, oldPrice: 175, unit: 'кг', weighted: true, step: 0.5, minQty: 0.5, inStock: true, hit: true, emoji: '🍎', accent: '#FFEDD5', image: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=420&q=80', description: 'Сочные, сладкие, хрустящие' },
@@ -47,12 +47,12 @@ const SEED_PRODUCTS = [
   { id: 'p30', name: 'Мороженое пломбир ванильный', category: 'Сладости и снеки', price: 279, oldPrice: 319, unit: 'шт', weighted: false, step: 1, minQty: 1, inStock: true, hit: true, emoji: '🍨', accent: '#E0F2FE', image: 'https://images.unsplash.com/photo-1570197788417-0e82375c9371?auto=format&fit=crop&w=420&q=80', description: 'Ведёрко 450 г, в термопакете' }
 ];
 
-const SEED_PICKERS = [
+export const SEED_PICKERS = [
   { id: 'pk1', name: 'Марина Иванова', phone: '+7 (999) 401-10-10', active: true },
   { id: 'pk2', name: 'Оксана Соколова', phone: '+7 (999) 402-20-20', active: true }
 ];
 
-const SEED_COURIERS = [
+export const SEED_COURIERS = [
   { id: 'c1', name: 'Алексей Смирнов', phone: '+7 (999) 111-22-33', transport: 'Велосипед', status: 'available', completedCount: 18, totalCollected: 24650, selfRegistered: false },
   { id: 'c2', name: 'Дмитрий Волков', phone: '+7 (999) 222-33-44', transport: 'Авто', status: 'available', completedCount: 14, totalCollected: 19820, selfRegistered: false },
   { id: 'c3', name: 'Сергей Козлов', phone: '+7 (999) 333-44-55', transport: 'Самокат', status: 'offline', completedCount: 9, totalCollected: 11240, selfRegistered: false }

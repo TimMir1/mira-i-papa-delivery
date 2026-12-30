@@ -1,4 +1,5 @@
 import { localApi, subscribeLocal } from './local-engine.js';
+import { initFirebaseEngine, firebaseApi, subscribeFirebase } from './firebase-engine.js';
 
 // «Мира и папа» V2 — 4 роли: Покупатель, Администратор, Сборщик, Курьер
 
@@ -33,6 +34,7 @@ const COURIER_STATUS_META = {
 
 const ui = {
   route: getRoute(),
+  backendMode: 'firebase', // firebase | server | static
   staticMode: false,
   connected: false,
   state: null,
@@ -85,7 +87,7 @@ function getRoute() {
 }
 
 function navigate(target) {
-  if (ui.staticMode) {
+  if (ui.backendMode === 'static' || window.location.hostname.includes('github.io')) {
     window.location.hash = `#${target}`;
   } else {
     window.history.pushState({}, '', target);
@@ -178,9 +180,12 @@ function playChime() {
   } catch {}
 }
 
-// Unified API layer (Live Node Server OR Static GitHub Pages fallback)
+// Unified API layer (Firebase Cloud Firestore -> Live Node Server -> Local Fallback)
 async function api(url, method = 'GET', body = null) {
-  if (ui.staticMode) {
+  if (ui.backendMode === 'firebase') {
+    return firebaseApi(url, method, body);
+  }
+  if (ui.backendMode === 'static') {
     return localApi(url, method, body);
   }
   const opts = { method, headers: {} };
@@ -221,7 +226,12 @@ function handleRealtimeEvent(eventName, data) {
 }
 
 function connectRealtime() {
-  if (ui.staticMode) {
+  if (ui.backendMode === 'firebase') {
+    ui.connected = true;
+    subscribeFirebase((msg) => handleRealtimeEvent(msg.event, msg));
+    return;
+  }
+  if (ui.backendMode === 'static') {
     ui.connected = true;
     subscribeLocal((msg) => handleRealtimeEvent(msg.event, msg));
     return;
@@ -337,7 +347,7 @@ function renderCustomerView() {
               <div class="brand-name">${esc(store.name)}</div>
               <div class="brand-sub">
                 <span class="live-dot ${ui.connected ? '' : 'offline'}"></span>
-                <span>${ui.staticMode ? 'Веб-версия (демо)' : 'Онлайн'} • ${esc(store.workingHours)}</span>
+                <span>${ui.backendMode === 'firebase' ? 'Firebase Cloud' : ui.backendMode === 'static' ? 'Локальный режим' : 'Онлайн'} • ${esc(store.workingHours)}</span>
               </div>
             </div>
           </div>
@@ -720,7 +730,7 @@ function renderAdminView() {
             <div style="font-weight:800;font-size:16px;color:#fff">${esc(store.name)}</div>
             <div style="font-size:11px;color:#94a3b8;display:flex;align-items:center;gap:5px">
               <span class="live-dot ${ui.connected ? '' : 'offline'}"></span>
-              <span>${ui.staticMode ? 'GitHub Демо' : 'Сервер онлайн'}</span>
+              <span>${ui.backendMode === 'firebase' ? 'Firebase Cloud • Онлайн' : ui.backendMode === 'static' ? 'Локальный демо' : 'Сервер онлайн'}</span>
             </div>
           </div>
         </div>
@@ -1240,7 +1250,7 @@ function renderAdminPickers(pickers, orders) {
 
 function renderPhoneModal(network) {
   const base = network?.primaryUrl || window.location.origin;
-  const sep = ui.staticMode ? '/#' : '';
+  const sep = window.location.hostname.includes('github.io') ? '/#' : '';
   return `
     <div class="modal-backdrop" data-action="close-phone-modal">
       <div class="modal-box" onclick="event.stopPropagation()">
@@ -1817,16 +1827,25 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }
 
-// Bootstrap: try live Node server first, seamlessly fall back to static GitHub Pages engine
+// Bootstrap: connect directly to Firebase Cloud Firestore for real-time internet sync!
 (async function init() {
   try {
-    const res = await fetch('/api/state', { cache: 'no-store' });
-    if (!res.ok) throw new Error('No live API');
-    ui.state = await res.json();
+    ui.state = await initFirebaseEngine();
+    ui.backendMode = 'firebase';
     ui.staticMode = false;
-  } catch {
-    ui.staticMode = true;
-    ui.state = await localApi('/api/state');
+  } catch (fbErr) {
+    console.warn('Firebase init fallback:', fbErr);
+    try {
+      const res = await fetch('/api/state', { cache: 'no-store' });
+      if (!res.ok) throw new Error('No live API');
+      ui.state = await res.json();
+      ui.backendMode = 'server';
+      ui.staticMode = false;
+    } catch {
+      ui.backendMode = 'static';
+      ui.staticMode = true;
+      ui.state = await localApi('/api/state');
+    }
   }
   ui.route = getRoute();
   ensureSelectedOrder();

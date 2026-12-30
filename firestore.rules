@@ -1,0 +1,375 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — "Мира и папа" Grocery Delivery PWA (MVP Pilot)
+// ===============================================================
+//
+// IMPORTANT PILOT / PROTOTYPE NOTE:
+// Per explicit MVP pilot requirements, Firebase Authentication is not yet
+// enabled so customers, store admin, pickers, and self-registering couriers
+// can test immediately across devices. Before production launch, enable
+// Firebase Auth, enforce role-based access control (custom claims / RBAC),
+// and separate customer/staff PII (phone, address) into owner/role-scoped
+// collections.
+//
+// Collection: meta
+// Document ID: "store" (only "store" is permitted)
+// Fields:
+//   - name: string (required, 1..120 chars) - Store display name
+//   - subtitle: string (required, 0..240 chars) - Store tagline
+//   - phone: string (required, 0..40 chars) - Store contact phone
+//   - address: string (required, 0..240 chars) - Store address
+//   - freeDeliveryFrom: number (required, 0..1000000) - Free delivery threshold
+//   - deliveryFee: number (required, 0..100000) - Standard delivery fee
+//   - workingHours: string (required, 0..80 chars) - Store working hours
+//   - nextOrderSeq: int (required, 1..100000000) - Monotonic order sequence
+//
+// Collection: products
+// Document ID: {productId} (matches field `id`)
+// Fields:
+//   - id: string (required, immutable, 1..64 chars, == productId)
+//   - name: string (required, 1..160 chars)
+//   - category: string (required, 1..80 chars)
+//   - price: number (required, > 0 && <= 1000000)
+//   - oldPrice: number | null (optional/nullable, > 0 && <= 1000000 if number)
+//   - unit: string (required, 1..20 chars)
+//   - weighted: bool (required)
+//   - step: number (required, > 0 && <= 1000)
+//   - minQty: number (required, > 0 && <= 1000)
+//   - inStock: bool (required)
+//   - hit: bool (required)
+//   - emoji: string (required, 0..16 chars)
+//   - accent: string (required, 0..32 chars)
+//   - image: string (required, 0..500 chars, empty or http(s) URL)
+//   - description: string (required, 0..500 chars)
+//
+// Collection: pickers
+// Document ID: {pickerId} (matches field `id`)
+// Fields:
+//   - id: string (required, immutable, 1..64 chars, == pickerId)
+//   - name: string (required, 1..120 chars)
+//   - phone: string (required, 0..40 chars)
+//   - active: bool (required)
+//
+// Collection: couriers
+// Document ID: {courierId} (matches field `id`)
+// Fields:
+//   - id: string (required, immutable, 1..64 chars, == courierId)
+//   - name: string (required, 1..120 chars)
+//   - phone: string (required, 0..40 chars)
+//   - transport: string (required, 1..60 chars)
+//   - status: string (required, in ['available', 'busy', 'offline'])
+//   - completedCount: int (required, 0..1000000)
+//   - totalCollected: number (required, 0..1000000000)
+//   - selfRegistered: bool (required)
+//
+// Collection: orders
+// Document ID: {orderId} (matches field `id`)
+// Fields:
+//   - id: string (required, immutable, 1..64 chars, == orderId)
+//   - status: string (required, in ['new', 'picking', 'ready', 'assigned_courier', 'delivering', 'delivered', 'cancelled'])
+//   - createdAt: timestamp | ISO-8601 string (required, immutable)
+//   - updatedAt: timestamp | ISO-8601 string (required)
+//   - customerName: string (required, 1..120 chars)
+//   - customerPhone: string (required, 0..40 chars)
+//   - address: string (required, 1..300 chars)
+//   - apartment: string (required, 0..40 chars)
+//   - entrance: string (required, 0..40 chars)
+//   - floor: string (required, 0..40 chars)
+//   - comment: string (required, 0..500 chars)
+//   - replacementPolicy: string (required, in ['call', 'remove', 'replace'])
+//   - paymentMethod: string (required, in ['card_courier', 'cash', 'transfer', 'online'])
+//   - paymentStatus: string (required, in ['pending', 'paid'])
+//   - paidMethod: string | null (required, null or in ['card_courier', 'cash', 'transfer', 'online'])
+//   - paidAt: timestamp | ISO-8601 string | null (required)
+//   - paidAmount: number (required, 0..10000000)
+//   - items: list (required, 1..200 items)
+//   - subtotal: number (required, 0..10000000)
+//   - deliveryFee: number (required, 0..100000)
+//   - estimatedTotal: number (required, 0..10000000)
+//   - finalTotal: number (required, 0..10000000)
+//   - pickerId: string | null (required, null or 1..64 chars)
+//   - pickerName: string | null (required, null or 1..120 chars)
+//   - courierId: string | null (required, null or 1..64 chars)
+//   - courierName: string | null (required, null or 1..120 chars)
+//   - courierPhone: string | null (required, null or 0..40 chars)
+//   - history: list (required, 1..100 entries)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Auth & Ownership Helpers (ready for post-pilot Auth/RBAC hardening)
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Schema & Field Helpers
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Type & Constraint Helpers
+    function isStringInRange(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNullableStringInRange(val, minLen, maxLen) {
+      return val == null || isStringInRange(val, minLen, maxLen);
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isIntInRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 500 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidOptionalImageUrl(url) {
+      return url is string && (url.size() == 0 || isValidUrl(url));
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 10 &&
+        dateStr.size() <= 40 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+
+    function isValidTimestampOrDateString(val) {
+      return val is timestamp || isValidDateString(val);
+    }
+
+    function isValidList(listVal, minSize, maxSize) {
+      return listVal is list && listVal.size() >= minSize && listVal.size() <= maxSize;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidStoreMeta(data) {
+      let fields = [
+        'name', 'subtitle', 'phone', 'address',
+        'freeDeliveryFrom', 'deliveryFee', 'workingHours', 'nextOrderSeq'
+      ];
+      return hasOnlyAllowedFields(fields) &&
+        hasRequiredFields(fields) &&
+        isStringInRange(data.name, 1, 120) &&
+        isStringInRange(data.subtitle, 0, 240) &&
+        isStringInRange(data.phone, 0, 40) &&
+        isStringInRange(data.address, 0, 240) &&
+        isNumberInRange(data.freeDeliveryFrom, 0, 1000000) &&
+        isNumberInRange(data.deliveryFee, 0, 100000) &&
+        isStringInRange(data.workingHours, 0, 80) &&
+        isIntInRange(data.nextOrderSeq, 1, 100000000);
+    }
+
+    function isValidProduct(data, productId) {
+      let requiredFields = [
+        'id', 'name', 'category', 'price', 'unit', 'weighted',
+        'step', 'minQty', 'inStock', 'hit', 'emoji', 'accent',
+        'image', 'description'
+      ];
+      let allowedFields = [
+        'id', 'name', 'category', 'price', 'oldPrice', 'unit', 'weighted',
+        'step', 'minQty', 'inStock', 'hit', 'emoji', 'accent',
+        'image', 'description'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
+        isStringInRange(data.id, 1, 64) &&
+        data.id == productId &&
+        isStringInRange(data.name, 1, 160) &&
+        isStringInRange(data.category, 1, 80) &&
+        data.price is number && data.price > 0 && data.price <= 1000000 &&
+        (!('oldPrice' in data) || data.oldPrice == null || (data.oldPrice is number && data.oldPrice > 0 && data.oldPrice <= 1000000)) &&
+        isStringInRange(data.unit, 1, 20) &&
+        data.weighted is bool &&
+        data.step is number && data.step > 0 && data.step <= 1000 &&
+        data.minQty is number && data.minQty > 0 && data.minQty <= 1000 &&
+        data.inStock is bool &&
+        data.hit is bool &&
+        isStringInRange(data.emoji, 0, 16) &&
+        isStringInRange(data.accent, 0, 32) &&
+        isValidOptionalImageUrl(data.image) &&
+        isStringInRange(data.description, 0, 500);
+    }
+
+    function isValidPicker(data, pickerId) {
+      let fields = ['id', 'name', 'phone', 'active'];
+      return hasOnlyAllowedFields(fields) &&
+        hasRequiredFields(fields) &&
+        isStringInRange(data.id, 1, 64) &&
+        data.id == pickerId &&
+        isStringInRange(data.name, 1, 120) &&
+        isStringInRange(data.phone, 0, 40) &&
+        data.active is bool;
+    }
+
+    function isValidCourier(data, courierId) {
+      let fields = [
+        'id', 'name', 'phone', 'transport', 'status',
+        'completedCount', 'totalCollected', 'selfRegistered'
+      ];
+      return hasOnlyAllowedFields(fields) &&
+        hasRequiredFields(fields) &&
+        isStringInRange(data.id, 1, 64) &&
+        data.id == courierId &&
+        isStringInRange(data.name, 1, 120) &&
+        isStringInRange(data.phone, 0, 40) &&
+        isStringInRange(data.transport, 1, 60) &&
+        data.status in ['available', 'busy', 'offline'] &&
+        isIntInRange(data.completedCount, 0, 1000000) &&
+        isNumberInRange(data.totalCollected, 0, 1000000000) &&
+        data.selfRegistered is bool;
+    }
+
+    function isValidOrderStatusTransition(prevStatus, nextStatus) {
+      return nextStatus == prevStatus ||
+        (prevStatus == 'new' && nextStatus in ['picking', 'ready', 'cancelled']) ||
+        (prevStatus == 'picking' && nextStatus in ['ready', 'new', 'cancelled']) ||
+        (prevStatus == 'ready' && nextStatus in ['assigned_courier', 'picking', 'cancelled']) ||
+        (prevStatus == 'assigned_courier' && nextStatus in ['delivering', 'ready', 'cancelled']) ||
+        (prevStatus == 'delivering' && nextStatus in ['delivered', 'assigned_courier', 'cancelled']);
+    }
+
+    function isValidOrder(data, orderId) {
+      let fields = [
+        'id', 'status', 'createdAt', 'updatedAt',
+        'customerName', 'customerPhone', 'address', 'apartment',
+        'entrance', 'floor', 'comment', 'replacementPolicy',
+        'paymentMethod', 'paymentStatus', 'paidMethod', 'paidAt', 'paidAmount',
+        'items', 'subtotal', 'deliveryFee', 'estimatedTotal', 'finalTotal',
+        'pickerId', 'pickerName', 'courierId', 'courierName', 'courierPhone',
+        'history'
+      ];
+      let validStatuses = [
+        'new', 'picking', 'ready', 'assigned_courier',
+        'delivering', 'delivered', 'cancelled'
+      ];
+      let validPaymentMethods = ['card_courier', 'cash', 'transfer', 'online'];
+
+      return hasOnlyAllowedFields(fields) &&
+        hasRequiredFields(fields) &&
+        isStringInRange(data.id, 1, 64) &&
+        data.id == orderId &&
+        data.status in validStatuses &&
+        isValidTimestampOrDateString(data.createdAt) &&
+        isValidTimestampOrDateString(data.updatedAt) &&
+        isStringInRange(data.customerName, 1, 120) &&
+        isStringInRange(data.customerPhone, 0, 40) &&
+        isStringInRange(data.address, 1, 300) &&
+        isStringInRange(data.apartment, 0, 40) &&
+        isStringInRange(data.entrance, 0, 40) &&
+        isStringInRange(data.floor, 0, 40) &&
+        isStringInRange(data.comment, 0, 500) &&
+        data.replacementPolicy in ['call', 'remove', 'replace'] &&
+        data.paymentMethod in validPaymentMethods &&
+        data.paymentStatus in ['pending', 'paid'] &&
+        (data.paidMethod == null || data.paidMethod in validPaymentMethods) &&
+        (data.paidAt == null || isValidTimestampOrDateString(data.paidAt)) &&
+        isNumberInRange(data.paidAmount, 0, 10000000) &&
+        isValidList(data.items, 1, 200) &&
+        isNumberInRange(data.subtotal, 0, 10000000) &&
+        isNumberInRange(data.deliveryFee, 0, 100000) &&
+        isNumberInRange(data.estimatedTotal, 0, 10000000) &&
+        isNumberInRange(data.finalTotal, 0, 10000000) &&
+        isNullableStringInRange(data.pickerId, 1, 64) &&
+        isNullableStringInRange(data.pickerName, 1, 120) &&
+        isNullableStringInRange(data.courierId, 1, 64) &&
+        isNullableStringInRange(data.courierName, 1, 120) &&
+        isNullableStringInRange(data.courierPhone, 0, 40) &&
+        isValidList(data.history, 1, 100);
+    }
+
+    // ===============================================================
+    // Collection Rules (MVP Pilot — Unauthenticated with Strict Schema)
+    // ===============================================================
+
+    // 1. Store metadata (only meta/store document allowed)
+    match /meta/{docId} {
+      allow read: if docId == 'store';
+      allow create: if docId == 'store' && isValidStoreMeta(request.resource.data);
+      allow update: if docId == 'store' && isValidStoreMeta(request.resource.data);
+      allow delete: if false;
+    }
+
+    // 2. Grocery product catalog
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if isValidProduct(request.resource.data, productId);
+      allow update: if isValidProduct(request.resource.data, productId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if true;
+    }
+
+    // 3. Store pickers
+    match /pickers/{pickerId} {
+      allow read: if true;
+      allow create: if isValidPicker(request.resource.data, pickerId);
+      allow update: if isValidPicker(request.resource.data, pickerId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if true;
+    }
+
+    // 4. Delivery couriers (including self-registration)
+    match /couriers/{courierId} {
+      allow read: if true;
+      allow create: if isValidCourier(request.resource.data, courierId);
+      allow update: if isValidCourier(request.resource.data, courierId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if true;
+    }
+
+    // 5. Customer orders
+    match /orders/{orderId} {
+      allow read: if true;
+      allow create: if isValidOrder(request.resource.data, orderId) &&
+        request.resource.data.status == 'new';
+      allow update: if isValidOrder(request.resource.data, orderId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']) &&
+        isValidOrderStatusTransition(resource.data.status, request.resource.data.status);
+      allow delete: if true;
+    }
+
+    // Default deny all other collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
