@@ -1,5 +1,5 @@
-const CACHE_NAME = 'mira-i-papa-v2';
-const ASSETS = ['./manifest.json', './icon.svg', './styles.css', './app.js', './local-engine.js'];
+const CACHE_NAME = 'mira-i-papa-v3';
+const ASSETS = ['./manifest.json', './logo.jpg', './styles.css', './app.js', './local-engine.js', './firebase-engine.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

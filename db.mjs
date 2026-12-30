@@ -7,10 +7,10 @@ const DATA_DIR = path.join(__dirname, 'data');
 const DB_PATH = path.join(DATA_DIR, 'store.json');
 
 export const INITIAL_STORE_CONFIG = {
-  name: 'Мира и папа',
+  name: 'Мира и Папа',
   subtitle: 'Свежие продукты у дома • Доставка за 25–35 мин',
   phone: '+7 (999) 555-01-23',
-  address: 'Магазин у дома «Мира и папа»',
+  address: 'Магазин у дома «Мира и Папа»',
   freeDeliveryFrom: 1000,
   deliveryFee: 99,
   workingHours: '08:00 – 23:00'
