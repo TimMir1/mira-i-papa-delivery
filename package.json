@@ -1,0 +1,9 @@
+{
+  "name": "mira-i-papa-delivery",
+  "version": "1.0.0",
+  "description": "PWA сервис доставки продуктов для магазина «Мира и папа»",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}
