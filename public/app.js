@@ -1202,8 +1202,8 @@ function renderPickerView() {
           <div class="brand">
             <img class="brand-logo-img" src="./logo.jpg" alt="Мира и Папа" />
             <div class="brand-text">
-              <div class="brand-name" style="color:#fff">Мира и Папа • Сборщик</div>
-              <div style="font-size:11.5px;color:#9cb3a9">Сборка и взвешивание</div>
+              <div class="brand-name" style="color:#fff">Сборщик</div>
+              <div style="font-size:11.5px;color:#9cb3a9">Мира и Папа • весы</div>
             </div>
           </div>
           <div style="display:flex;gap:6px">
@@ -1268,8 +1268,8 @@ function renderCourierView() {
             <div class="brand">
               <img class="brand-logo-img" src="./logo.jpg" alt="Мира и Папа" />
               <div class="brand-text">
-                <div class="brand-name" style="color:#fff">Мира и Папа • Курьер</div>
-                <div style="font-size:11.5px;color:#9cb3a9">Вход или регистрация</div>
+                <div class="brand-name" style="color:#fff">Курьер</div>
+                <div style="font-size:11.5px;color:#9cb3a9">Мира и Папа • вход</div>
               </div>
             </div>
             <button class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fff" data-nav="/">Витрина</button>
