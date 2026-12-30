@@ -40,7 +40,7 @@ rules_version = '2';
 //   - hit: bool (required)
 //   - emoji: string (required, 0..16 chars)
 //   - accent: string (required, 0..32 chars)
-//   - image: string (required, 0..500 chars, empty or http(s) URL)
+//   - image: string (required, empty, http(s) URL <= 1000 chars, or base64 data:image/(jpeg|png|webp) <= 180000 chars)
 //   - description: string (required, 0..500 chars)
 //
 // Collection: pickers
@@ -102,26 +102,9 @@ service cloud.firestore {
 
     // ===============================================================
     // Helper Functions
+    // (Add Auth/RBAC helpers such as isAuthenticated/isOwner when
+    // Firebase Auth is enabled post-pilot.)
     // ===============================================================
-
-    // Auth & Ownership Helpers (ready for post-pilot Auth/RBAC hardening)
-    function isAuthenticated() {
-      return request.auth != null;
-    }
-
-    function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
-    }
-
-    function uidUnchanged() {
-      return !('uid' in request.resource.data) ||
-        request.resource.data.uid == request.auth.uid;
-    }
-
-    function uidNotModified() {
-      return !('uid' in request.resource.data) ||
-        request.resource.data.uid == resource.data.uid;
-    }
 
     // Schema & Field Helpers
     function hasRequiredFields(fields) {
@@ -155,12 +138,22 @@ service cloud.firestore {
 
     function isValidUrl(url) {
       return url is string &&
-        url.size() <= 500 &&
+        url.size() <= 1000 &&
         (url.matches("^https://.*") || url.matches("^http://.*"));
     }
 
+    function isValidImageDataUrl(url) {
+      return url is string &&
+        url.size() <= 180000 &&
+        url.matches("^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$");
+    }
+
     function isValidOptionalImageUrl(url) {
-      return url is string && (url.size() == 0 || isValidUrl(url));
+      return url is string && (
+        url.size() == 0 ||
+        isValidUrl(url) ||
+        isValidImageDataUrl(url)
+      );
     }
 
     function isValidDateString(dateStr) {
@@ -259,15 +252,6 @@ service cloud.firestore {
         data.selfRegistered is bool;
     }
 
-    function isValidOrderStatusTransition(prevStatus, nextStatus) {
-      return nextStatus == prevStatus ||
-        (prevStatus == 'new' && nextStatus in ['picking', 'ready', 'cancelled']) ||
-        (prevStatus == 'picking' && nextStatus in ['ready', 'new', 'cancelled']) ||
-        (prevStatus == 'ready' && nextStatus in ['assigned_courier', 'picking', 'cancelled']) ||
-        (prevStatus == 'assigned_courier' && nextStatus in ['delivering', 'ready', 'cancelled']) ||
-        (prevStatus == 'delivering' && nextStatus in ['delivered', 'assigned_courier', 'cancelled']);
-    }
-
     function isValidOrder(data, orderId) {
       let fields = [
         'id', 'status', 'createdAt', 'updatedAt',
@@ -362,8 +346,7 @@ service cloud.firestore {
       allow create: if isValidOrder(request.resource.data, orderId) &&
         request.resource.data.status == 'new';
       allow update: if isValidOrder(request.resource.data, orderId) &&
-        areImmutableFieldsUnchanged(['id', 'createdAt']) &&
-        isValidOrderStatusTransition(resource.data.status, request.resource.data.status);
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
       allow delete: if true;
     }
 

@@ -61,11 +61,12 @@ const ui = {
   quickViewProductId: null,
 
   // Admin
-  adminTab: 'orders',
+  adminTab: 'orders', // orders | products | customers | couriers | pickers
   orderFilter: 'active',
   selectedOrderId: null,
   productSearch: '',
-  showAddProductModal: false,
+  productCatFilter: 'Все',
+  productEditor: null, // null | { mode: 'create'|'edit', data: {...} }
   showPhoneModal: false,
   soundEnabled: true,
 
@@ -74,6 +75,7 @@ const ui = {
 
   // Courier
   courierAuthMode: 'login',
+  courierTab: 'active', // active | cashbox
   selectedCourierId: localStorage.getItem('mp2_courier_id') || '',
   courierPaySelection: {}
 };
@@ -123,6 +125,41 @@ function fmtQty(qty, unit, weighted) {
 function fmtTime(iso) {
   if (!iso) return '';
   return new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function fmtElapsed(iso) {
+  if (!iso) return '';
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 60) return `${mins} мин`;
+  return `${Math.floor(mins / 60)} ч ${mins % 60} м`;
+}
+
+// Compress uploaded image from computer/phone to crisp 480x360 JPEG Data URL (<45 KB)
+function compressImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Файл не является изображением'));
+      img.onload = () => {
+        const maxW = 480;
+        const maxH = 360;
+        let { width, height } = img;
+        const ratio = Math.min(maxW / width, maxH / height, 1);
+        width = Math.round(width * ratio);
+        height = Math.round(height * ratio);
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function showToast(message, type = 'info') {
@@ -704,7 +741,7 @@ function renderCustomerOrders(orders) {
   `;
 }
 
-// ================= 2. ADMIN SAAS DASHBOARD =================
+// ================= 2. ADMIN PRO CRM SUITE =================
 function renderAdminView() {
   const { products, pickers, couriers, orders, network } = ui.state;
   const newCount = orders.filter((o) => o.status === 'new').length;
@@ -714,6 +751,14 @@ function renderAdminView() {
   const revenue = paidOrders.reduce((s, o) => s + (o.finalTotal || 0), 0);
   const avgCheck = paidOrders.length ? Math.round(revenue / paidOrders.length) : 0;
   const freeCouriers = couriers.filter((c) => c.status === 'available').length;
+
+  const payTotals = { card_courier: 0, cash: 0, transfer: 0, online: 0 };
+  for (const o of paidOrders) {
+    const m = o.paidMethod || o.paymentMethod || 'card_courier';
+    payTotals[m] = (payTotals[m] || 0) + (o.paidAmount || o.finalTotal || 0);
+  }
+
+  const customersMap = buildCustomerCRM(orders);
 
   return `
     <div class="admin-shell">
@@ -742,6 +787,9 @@ function renderAdminView() {
           <button class="side-btn ${ui.adminTab === 'products' ? 'active' : ''}" data-a-tab="products">
             <span>🍎 Каталог (${products.length})</span>
           </button>
+          <button class="side-btn ${ui.adminTab === 'customers' ? 'active' : ''}" data-a-tab="customers">
+            <span>👥 Клиенты (${customersMap.length})</span>
+          </button>
           <button class="side-btn ${ui.adminTab === 'couriers' ? 'active' : ''}" data-a-tab="couriers">
             <span>🚴 Курьеры (${couriers.length})</span>
           </button>
@@ -754,10 +802,10 @@ function renderAdminView() {
         </nav>
 
         <div class="side-desktop-only" style="margin-top:8px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px">
-          <div style="font-size:10.5px;font-weight:800;color:#64748b;text-transform:uppercase;padding:0 12px 4px">Роли</div>
+          <div style="font-size:10.5px;font-weight:800;color:#64748b;text-transform:uppercase;padding:0 12px 4px">Рабочие места</div>
           <button class="side-btn" data-nav="/"><span>🛒 Витрина покупателя</span></button>
-          <button class="side-btn" data-nav="/picker"><span>🧺 Экран сборщика</span></button>
-          <button class="side-btn" data-nav="/courier"><span>🚴 Экран курьера</span></button>
+          <button class="side-btn" data-nav="/picker"><span>🧺 Терминал сборщика</span></button>
+          <button class="side-btn" data-nav="/courier"><span>🚴 Приложение курьера</span></button>
         </div>
 
         <div class="side-desktop-only" style="margin-top:auto">
@@ -771,63 +819,147 @@ function renderAdminView() {
       <main class="admin-content">
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label">Выручка</div>
+            <div class="kpi-label">Выручка (оплачено)</div>
             <div class="kpi-val">${fmtPrice(revenue)}</div>
-            <div class="kpi-sub">Чек: ${fmtPrice(avgCheck)}</div>
+            <div class="kpi-sub">Средний чек: ${fmtPrice(avgCheck)}</div>
+            <div class="payment-breakdown">
+              <span class="pay-chip">💳 <strong>${fmtPrice(payTotals.card_courier)}</strong></span>
+              <span class="pay-chip">💵 <strong>${fmtPrice(payTotals.cash)}</strong></span>
+              <span class="pay-chip">📱 <strong>${fmtPrice(payTotals.transfer + payTotals.online)}</strong></span>
+            </div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Активные</div>
+            <div class="kpi-label">В работе сейчас</div>
             <div class="kpi-val">${activeCount}</div>
-            <div class="kpi-sub">Новых: ${newCount}</div>
+            <div class="kpi-sub">🔴 Новых: ${newCount} • 🟡 Сборка: ${orders.filter((o) => o.status === 'picking').length}</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Ждут курьера</div>
             <div class="kpi-val" style="color:${readyCount > 0 ? 'var(--purple)' : 'inherit'}">${readyCount}</div>
-            <div class="kpi-sub">${readyCount > 0 ? 'Назначьте!' : 'Свободно'}</div>
+            <div class="kpi-sub">${readyCount > 0 ? '🟣 Пора назначить курьера!' : 'Очередь свободна'}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Курьеры</div>
+            <div class="kpi-label">Команда на смене</div>
             <div class="kpi-val">${freeCouriers} / ${couriers.length}</div>
-            <div class="kpi-sub">Сборщиков: ${pickers.length}</div>
+            <div class="kpi-sub">Свободно курьеров • Сборщиков: ${pickers.length}</div>
           </div>
         </div>
 
         ${ui.adminTab === 'orders' ? renderAdminOrders(orders, pickers, couriers) : ''}
         ${ui.adminTab === 'products' ? renderAdminProducts(products) : ''}
+        ${ui.adminTab === 'customers' ? renderAdminCustomers(customersMap) : ''}
         ${ui.adminTab === 'couriers' ? renderAdminCouriers(couriers, orders) : ''}
         ${ui.adminTab === 'pickers' ? renderAdminPickers(pickers, orders) : ''}
       </main>
 
-      ${ui.showAddProductModal ? renderAddProductModal(products) : ''}
+      ${ui.productEditor ? renderProductEditorModal(products, ui.productEditor) : ''}
       ${ui.showPhoneModal ? renderPhoneModal(network) : ''}
     </div>
   `;
 }
 
+function buildCustomerCRM(orders) {
+  const map = new Map();
+  for (const o of orders) {
+    const key = (o.customerPhone || o.customerName || 'guest').trim();
+    if (!map.has(key)) {
+      map.set(key, {
+        name: o.customerName || 'Покупатель',
+        phone: o.customerPhone || '',
+        lastAddress: o.address,
+        ordersCount: 0,
+        totalSpent: 0,
+        lastOrderAt: o.createdAt
+      });
+    }
+    const c = map.get(key);
+    c.ordersCount += 1;
+    if (o.status !== 'cancelled') c.totalSpent += (o.finalTotal || 0);
+  }
+  return [...map.values()].sort((a, b) => b.totalSpent - a.totalSpent);
+}
+
+function renderAdminCustomers(customers) {
+  return `
+    <div class="card">
+      <div class="card-title">
+        <span>👥 База клиентов CRM (${customers.length})</span>
+        <span style="font-size:12px;color:var(--text-muted)">Формируется автоматически из всех заказов</span>
+      </div>
+      ${customers.length === 0 ? `
+        <div class="empty-state">
+          <div class="empty-state-icon">👥</div>
+          <div style="font-weight:800;color:var(--text)">Клиенты появятся после первого заказа</div>
+          <p style="font-size:13px">Здесь будут видны постоянные покупатели, их адреса, средний чек и сумма всех покупок (LTV).</p>
+        </div>
+      ` : `
+        <div style="display:flex;flex-direction:column;gap:10px">
+          ${customers.map((c) => `
+            <div class="crm-customer-card">
+              <div>
+                <div style="font-weight:800;font-size:15px">${esc(c.name)} ${c.ordersCount >= 3 ? '<span class="badge badge-delivered">⭐ Постоянный</span>' : ''}</div>
+                <div style="font-size:12.5px;color:var(--text-muted);margin-top:2px">📍 ${esc(c.lastAddress)}</div>
+                <div style="font-size:12px;color:var(--text-muted)">Заказов: <strong>${c.ordersCount}</strong> • Последний: ${fmtTime(c.lastOrderAt)}</div>
+              </div>
+              <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:6px">
+                <div style="font-size:18px;font-weight:800;color:var(--brand)">${fmtPrice(c.totalSpent)}</div>
+                ${c.phone ? `<a class="btn btn-secondary btn-sm" href="tel:${esc(c.phone)}">📞 ${esc(c.phone)}</a>` : ''}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `}
+    </div>
+  `;
+}
+
 function renderAdminOrders(orders, pickers, couriers) {
+  const counts = {
+    active: orders.filter((o) => !['delivered', 'cancelled'].includes(o.status)).length,
+    new: orders.filter((o) => o.status === 'new').length,
+    picking: orders.filter((o) => o.status === 'picking').length,
+    ready: orders.filter((o) => o.status === 'ready').length,
+    delivering: orders.filter((o) => ['assigned_courier', 'delivering'].includes(o.status)).length,
+    done: orders.filter((o) => ['delivered', 'cancelled'].includes(o.status)).length,
+    all: orders.length
+  };
+
   const filtered = orders.filter((o) => {
     if (ui.orderFilter === 'active') return !['delivered', 'cancelled'].includes(o.status);
+    if (ui.orderFilter === 'new') return o.status === 'new';
+    if (ui.orderFilter === 'picking') return o.status === 'picking';
     if (ui.orderFilter === 'ready') return o.status === 'ready';
+    if (ui.orderFilter === 'delivering') return ['assigned_courier', 'delivering'].includes(o.status);
     if (ui.orderFilter === 'done') return ['delivered', 'cancelled'].includes(o.status);
     return true;
   });
   const selected = orders.find((o) => o.id === ui.selectedOrderId) || filtered[0] || null;
 
   return `
+    <div class="pipeline-strip">
+      ${[
+        { id: 'active', label: 'Активные', cnt: counts.active },
+        { id: 'new', label: '🔴 Новые', cnt: counts.new },
+        { id: 'picking', label: '🟡 Сборка', cnt: counts.picking },
+        { id: 'ready', label: '🟣 Ждут курьера', cnt: counts.ready },
+        { id: 'delivering', label: '🔵 В доставке', cnt: counts.delivering },
+        { id: 'done', label: '🟢 Завершённые', cnt: counts.done },
+        { id: 'all', label: 'Все', cnt: counts.all }
+      ].map((f) => `
+        <button class="pipe-pill ${ui.orderFilter === f.id ? 'active' : ''}" data-o-filter="${f.id}">
+          <span>${f.label}</span>
+          <span class="pipe-count">${f.cnt}</span>
+        </button>
+      `).join('')}
+    </div>
+
     <div class="orders-split">
       <div>
-        <div class="category-strip" style="padding:0 0 10px">
-          <button class="cat-chip ${ui.orderFilter === 'active' ? 'active' : ''}" data-o-filter="active">Активные</button>
-          <button class="cat-chip ${ui.orderFilter === 'ready' ? 'active' : ''}" data-o-filter="ready">Ждут курьера</button>
-          <button class="cat-chip ${ui.orderFilter === 'all' ? 'active' : ''}" data-o-filter="all">Все (${orders.length})</button>
-          <button class="cat-chip ${ui.orderFilter === 'done' ? 'active' : ''}" data-o-filter="done">Завершённые</button>
-        </div>
-
         ${filtered.length === 0 ? `
           <div class="card empty-state">
             <div class="empty-state-icon">🛎️</div>
-            <div style="font-weight:800;color:var(--text)">Нет заказов</div>
-            <p style="font-size:13px">Оформите заказ с телефона — он сразу прилетит сюда.</p>
+            <div style="font-weight:800;color:var(--text)">В этом статусе заказов нет</div>
+            <p style="font-size:13px">Новые заказы с витрины прилетают сюда автоматически со звуком.</p>
           </div>
         ` : filtered.map((o) => {
           const meta = STATUS_META[o.status] || STATUS_META.new;
@@ -840,7 +972,7 @@ function renderAdminOrders(orders, pickers, couriers) {
               </div>
               <div style="font-size:13.5px;font-weight:700">${esc(o.address)}${o.apartment ? `, кв. ${esc(o.apartment)}` : ''}</div>
               <div style="font-size:12px;color:var(--text-muted);margin-top:4px;display:flex;justify-content:space-between">
-                <span>${fmtTime(o.createdAt)} • ${picked}/${o.items.length} поз.</span>
+                <span>⏱ ${fmtElapsed(o.createdAt)} • ${picked}/${o.items.length} поз.</span>
                 <strong style="color:var(--text);font-size:14px">${fmtPrice(o.finalTotal)}</strong>
               </div>
             </div>
@@ -852,8 +984,8 @@ function renderAdminOrders(orders, pickers, couriers) {
         ${!selected ? `
           <div class="card empty-state">
             <div class="empty-state-icon">📋</div>
-            <div style="font-weight:800;color:var(--text)">Выберите заказ</div>
-            <p style="font-size:13.5px">Перекидывайте заказы сборщику и назначайте курьеров.</p>
+            <div style="font-weight:800;color:var(--text)">Выберите заказ слева</div>
+            <p style="font-size:13.5px">Полная карточка заказа, таймлайн, весы и назначение персонала.</p>
           </div>
         ` : renderAdminOrderDetail(selected, pickers, couriers)}
       </div>
@@ -870,19 +1002,22 @@ function renderAdminOrderDetail(o, pickers, couriers) {
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:12px">
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <h2 style="margin:0;font-size:20px">${esc(o.id)}</h2>
+            <h2 style="margin:0;font-size:21px">Заказ ${esc(o.id)}</h2>
             <span class="badge ${meta.badge}">${meta.label}</span>
-            ${o.paymentStatus === 'paid' ? `<span class="badge badge-delivered">✅ Оплачен</span>` : `<span class="badge badge-picking">⏳ Не оплачен</span>`}
+            ${o.paymentStatus === 'paid' ? `<span class="badge badge-delivered">✅ Оплачен</span>` : `<span class="badge badge-picking">⏳ Ожидает оплаты</span>`}
           </div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">
-            Сборщик: <strong>${esc(o.pickerName || '—')}</strong> • Курьер: <strong>${esc(o.courierName || '—')}</strong>
+            Создан в ${fmtTime(o.createdAt)} (⏱ ${fmtElapsed(o.createdAt)}) • Сборщик: <strong>${esc(o.pickerName || '—')}</strong> • Курьер: <strong>${esc(o.courierName || '—')}</strong>
           </div>
         </div>
-        <div style="font-size:22px;font-weight:800;color:var(--brand)">${fmtPrice(o.finalTotal)}</div>
+        <div style="text-align:right">
+          <div style="font-size:23px;font-weight:800;color:var(--brand)">${fmtPrice(o.finalTotal)}</div>
+          ${o.finalTotal !== o.estimatedTotal ? `<div style="font-size:11.5px;color:#b45309">Было ${fmtPrice(o.estimatedTotal)} до весов</div>` : ''}
+        </div>
       </div>
 
       <div class="field" style="margin-bottom:12px">
-        <label>Изменить статус заказа вручную</label>
+        <label>Управление статусом вручную (любой переход)</label>
         <select class="input" data-manual-status="${esc(o.id)}">
           ${Object.entries(STATUS_META).map(([k, v]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${v.label}</option>`).join('')}
         </select>
@@ -891,8 +1026,8 @@ function renderAdminOrderDetail(o, pickers, couriers) {
       ${o.status === 'new' ? `
         <div class="action-banner amber">
           <div>
-            <div style="font-weight:800;font-size:14.5px">1. Перекиньте заказ сборщику</div>
-            <div style="font-size:12.5px;color:#92400e">Сборщик соберёт и взвесит заказ, затем вернёт вам.</div>
+            <div style="font-weight:800;font-size:14.5px">Шаг 1 • Передайте заказ сборщику</div>
+            <div style="font-size:12.5px;color:#92400e">Сборщик получит уведомление, соберёт и взвесит позиции, затем вернёт заказ вам.</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;width:100%;max-width:380px">
             <select id="admin-picker-select" class="input" style="flex:1;min-width:140px;background:#fff">
@@ -905,16 +1040,16 @@ function renderAdminOrderDetail(o, pickers, couriers) {
 
       ${o.status === 'picking' ? `
         <div class="action-banner amber">
-          <div style="font-size:13.5px;font-weight:700">🧺 Собирает ${esc(o.pickerName || 'сборщик')} (${o.items.filter((i) => i.picked).length}/${o.items.length})</div>
-          <button class="btn btn-secondary btn-sm" data-nav="/picker">Открыть экран сборщика →</button>
+          <div style="font-size:13.5px;font-weight:700">🧺 В сборке у ${esc(o.pickerName || 'сборщика')} — готово ${o.items.filter((i) => i.picked).length} из ${o.items.length}</div>
+          <button class="btn btn-secondary btn-sm" data-nav="/picker">Открыть терминал сборщика →</button>
         </div>
       ` : ''}
 
       ${o.status === 'ready' ? `
         <div class="action-banner purple">
           <div>
-            <div style="font-weight:800;font-size:14.5px;color:#5b21b6">✅ Собран — назначьте курьера</div>
-            <div style="font-size:12.5px;color:#6d28d9">Свободно курьеров: ${freeCouriers.length}</div>
+            <div style="font-weight:800;font-size:14.5px;color:#5b21b6">Шаг 2 • Заказ собран! Назначьте курьера</div>
+            <div style="font-size:12.5px;color:#6d28d9">Свободно курьеров: ${freeCouriers.length} из ${couriers.length}</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;width:100%;max-width:400px">
             <select id="admin-courier-select" class="input" style="flex:1;min-width:160px;background:#fff">
@@ -932,7 +1067,7 @@ function renderAdminOrderDetail(o, pickers, couriers) {
       ${o.status === 'delivered' ? `
         <div class="action-banner emerald">
           <div style="font-size:13.5px;font-weight:700;color:#065f46">
-            🎉 Доставлен • ${esc(PAYMENT_LABELS[o.paidMethod || o.paymentMethod])} • ${fmtPrice(o.paidAmount || o.finalTotal)}
+            🎉 Заказ доставлен • Оплата: ${esc(PAYMENT_LABELS[o.paidMethod || o.paymentMethod])} • ${fmtPrice(o.paidAmount || o.finalTotal)}
           </div>
         </div>
       ` : ''}
@@ -944,48 +1079,73 @@ function renderAdminOrderDetail(o, pickers, couriers) {
           <a href="tel:${esc(o.customerPhone)}" style="font-size:12.5px;color:var(--blue);font-weight:700">${esc(o.customerPhone || '—')}</a>
         </div>
         <div>
-          <div class="info-label">Адрес</div>
+          <div class="info-label">Адрес доставки</div>
           <div class="info-val">${esc(o.address)}</div>
           <div style="font-size:11.5px;color:var(--text-muted)">${[o.apartment && `кв. ${o.apartment}`, o.entrance && `под. ${o.entrance}`, o.floor && `эт. ${o.floor}`].filter(Boolean).join(', ') || '—'}</div>
         </div>
         <div>
-          <div class="info-label">Оплата</div>
+          <div class="info-label">Оплата и замены</div>
           <div class="info-val">${esc(PAYMENT_LABELS[o.paymentMethod] || o.paymentMethod)}</div>
           <div style="font-size:11.5px;color:var(--text-muted)">${esc(REPLACEMENT_LABELS[o.replacementPolicy] || '')}</div>
         </div>
         ${o.comment ? `<div><div class="info-label">Комментарий</div><div class="info-val" style="color:#b45309">«${esc(o.comment)}»</div></div>` : ''}
       </div>
 
+      <div style="font-size:12.5px;font-weight:800;color:var(--text-muted);text-transform:uppercase;margin:8px 0">Состав заказа (${o.items.length} поз.)</div>
       ${o.items.map((it) => renderPickItemCard(o.id, it)).join('')}
+
+      ${Array.isArray(o.history) && o.history.length > 0 ? `
+        <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
+          <div style="font-size:12px;font-weight:800;color:var(--text-muted);text-transform:uppercase">Хронология заказа</div>
+          <div class="timeline">
+            ${o.history.map((h) => `
+              <div class="tl-item">
+                <span class="tl-time">${fmtTime(h.at)}</span>
+                <strong>${esc(STATUS_META[h.status]?.label || h.status)}</strong>
+                <span style="color:var(--text-muted)">• ${esc(h.actor || 'Система')}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
     </div>
   `;
 }
 
 function renderPickItemCard(orderId, it) {
+  const diffQty = it.weighted ? Math.round((Number(it.actualQty) - Number(it.requestedQty)) * 1000) : 0;
   return `
     <div class="pick-item-card ${it.picked ? 'is-picked' : ''} ${it.unavailable ? 'is-unavailable' : ''}">
       <div class="pick-item-top">
-        <div style="display:flex;align-items:flex-start;gap:10px;min-width:0">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
           <input type="checkbox" class="pick-checkbox" data-pick-order="${esc(orderId)}" data-pick-prod="${esc(it.productId)}" ${it.picked ? 'checked' : ''} ${it.unavailable ? 'disabled' : ''} />
+          ${it.image
+            ? `<img class="picker-item-thumb" src="${esc(it.image)}" alt="" onerror="this.outerHTML='<div class=picker-item-thumb>${esc(it.emoji)}</div>'" />`
+            : `<div class="picker-item-thumb">${esc(it.emoji)}</div>`
+          }
           <div style="min-width:0">
-            <div style="font-weight:800;font-size:14px;${it.unavailable ? 'text-decoration:line-through' : ''}">${esc(it.emoji)} ${esc(it.name)}</div>
-            <div style="font-size:12px;color:var(--text-muted)">Заказано: ${fmtQty(it.requestedQty, it.unit, it.weighted)} • ${fmtPrice(it.price)}/${esc(it.unit)}</div>
+            <div style="font-weight:800;font-size:14px;${it.unavailable ? 'text-decoration:line-through' : ''}">${esc(it.name)}</div>
+            <div style="font-size:12px;color:var(--text-muted)">
+              Заказано: <strong>${fmtQty(it.requestedQty, it.unit, it.weighted)}</strong> • ${fmtPrice(it.price)}/${esc(it.unit)}
+              ${diffQty !== 0 ? `<span class="delta-chip">${diffQty > 0 ? '+' : ''}${diffQty} г</span>` : ''}
+            </div>
           </div>
         </div>
-        <strong style="font-size:14.5px;flex-shrink:0">${it.unavailable ? '0 ₽' : fmtPrice(it.lineTotal)}</strong>
+        <strong style="font-size:15px;flex-shrink:0">${it.unavailable ? '0 ₽' : fmtPrice(it.lineTotal)}</strong>
       </div>
 
       <div class="pick-item-controls">
         ${it.weighted && !it.unavailable ? `
           <div class="weight-editor">
+            <button class="w-step-btn" data-w-step="-0.1" data-w-order="${esc(orderId)}" data-w-prod="${esc(it.productId)}" title="-100 г">−.1</button>
             <button class="w-step-btn" data-w-step="-0.05" data-w-order="${esc(orderId)}" data-w-prod="${esc(it.productId)}">−</button>
             <input class="weight-input" type="number" step="0.01" min="0.05" value="${it.actualQty}" data-w-input="${esc(it.productId)}" data-w-order="${esc(orderId)}" />
             <button class="w-step-btn" data-w-step="0.05" data-w-order="${esc(orderId)}" data-w-prod="${esc(it.productId)}">+</button>
-            <span style="font-size:12px;color:var(--text-muted);font-weight:700">кг</span>
+            <button class="w-step-btn" data-w-step="0.1" data-w-order="${esc(orderId)}" data-w-prod="${esc(it.productId)}" title="+100 г">+.1</button>
           </div>
-        ` : `<span style="font-size:12px;color:var(--text-muted)">Штучный товар</span>`}
+        ` : `<span style="font-size:12px;color:var(--text-muted)">Штучная позиция • ${fmtQty(it.actualQty, it.unit, false)}</span>`}
         <button class="btn btn-sm ${it.unavailable ? 'btn-secondary' : 'btn-danger'}" data-unavail-order="${esc(orderId)}" data-unavail-prod="${esc(it.productId)}">
-          ${it.unavailable ? 'Вернуть' : 'Нет в наличии'}
+          ${it.unavailable ? 'Вернуть' : 'Нет на полке'}
         </button>
       </div>
     </div>
@@ -993,92 +1153,166 @@ function renderPickItemCard(orderId, it) {
 }
 
 function renderAdminProducts(products) {
+  const cats = ['Все', ...new Set(products.map((p) => p.category))];
   const q = ui.productSearch.trim().toLowerCase();
-  const list = products.filter((p) => !q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q));
+  const list = products.filter((p) => {
+    const matchCat = ui.productCatFilter === 'Все' || p.category === ui.productCatFilter;
+    const matchQ = !q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q);
+    return matchCat && matchQ;
+  });
 
   return `
     <div class="card">
       <div class="card-title">
-        <span>Каталог (${products.length})</span>
-        <button class="btn btn-primary btn-sm" data-action="open-add-product">+ Добавить товар</button>
+        <span>🍎 Каталог товаров (${products.length})</span>
+        <button class="btn btn-primary btn-sm" data-action="open-add-product">+ Новый товар / фото</button>
       </div>
-      <input id="admin-prod-search" class="input" style="margin-bottom:12px" placeholder="Поиск по названию или категории..." value="${esc(ui.productSearch)}" />
 
-      <div class="table-scroll">
-        <table class="data-table">
-          <thead><tr><th>Товар</th><th>Категория</th><th>Цена (₽)</th><th>Наличие</th><th></th></tr></thead>
-          <tbody>
-            ${list.map((p) => `
-              <tr>
-                <td>
-                  <div style="display:flex;align-items:center;gap:9px">
-                    ${p.image
-                      ? `<img class="cart-thumb" style="width:36px;height:36px" src="${esc(p.image)}" alt="" onerror="this.outerHTML='<div class=cart-thumb style=width:36px;height:36px>${esc(p.emoji)}</div>'" />`
-                      : `<div class="cart-thumb" style="width:36px;height:36px">${esc(p.emoji)}</div>`
-                    }
-                    <div>
-                      <div style="font-weight:700;font-size:13.5px">${esc(p.name)}</div>
-                      <div style="font-size:11px;color:var(--text-muted)">${p.weighted ? '⚖️ Весовой' : `Шт / ${esc(p.unit)}`}</div>
-                    </div>
-                  </div>
-                </td>
-                <td><span class="badge badge-cancelled">${esc(p.category)}</span></td>
-                <td>
-                  <div style="display:inline-flex;gap:4px;align-items:center">
-                    <input class="weight-input" style="width:66px" type="number" min="1" value="${p.price}" data-price-input="${esc(p.id)}" />
-                    <button class="btn btn-secondary btn-sm" data-save-price="${esc(p.id)}">Ок</button>
-                  </div>
-                </td>
-                <td>
-                  <button class="btn btn-sm ${p.inStock ? 'btn-primary' : 'btn-danger'}" data-toggle-stock="${esc(p.id)}">${p.inStock ? 'В наличии' : 'Скрыт'}</button>
-                </td>
-                <td><button class="btn btn-danger btn-sm" data-delete-product="${esc(p.id)}">🗑</button></td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
+      <input id="admin-prod-search" class="input" style="margin-bottom:10px" placeholder="Поиск товара по названию или категории..." value="${esc(ui.productSearch)}" />
+
+      <div class="category-strip" style="padding:0 0 12px">
+        ${cats.map((c) => `<button class="cat-chip ${ui.productCatFilter === c ? 'active' : ''}" data-admin-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+      </div>
+
+      <div class="admin-catalog-grid">
+        ${list.map((p) => `
+          <div class="admin-prod-card ${p.inStock ? '' : 'hidden-prod'}">
+            <div class="admin-prod-top">
+              ${p.image
+                ? `<img class="admin-prod-img" src="${esc(p.image)}" alt="" onerror="this.outerHTML='<div class=admin-prod-img>${esc(p.emoji)}</div>'" />`
+                : `<div class="admin-prod-img">${esc(p.emoji)}</div>`
+              }
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:3px">
+                  <span class="badge badge-cancelled" style="font-size:10.5px">${esc(p.category)}</span>
+                  ${p.weighted ? '<span class="badge badge-picking" style="font-size:10.5px">⚖️ кг</span>' : ''}
+                  ${p.hit ? '<span class="badge badge-new" style="font-size:10.5px">🔥 Хит</span>' : ''}
+                </div>
+                <div style="font-weight:800;font-size:14px;line-height:1.25">${esc(p.name)}</div>
+                <div style="margin-top:4px;display:flex;align-items:baseline;gap:6px">
+                  <strong style="font-size:16px;color:var(--brand)">${fmtPrice(p.price)}</strong>
+                  ${p.oldPrice ? `<span style="font-size:12px;color:var(--text-muted);text-decoration:line-through">${fmtPrice(p.oldPrice)}</span>` : ''}
+                  <span style="font-size:11.5px;color:var(--text-muted)">/ ${esc(p.unit)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="admin-prod-actions">
+              <button class="btn btn-sm ${p.inStock ? 'btn-primary' : 'btn-danger'}" data-toggle-stock="${esc(p.id)}">
+                ${p.inStock ? '✓ В наличии' : 'Скрыт'}
+              </button>
+              <div style="display:flex;gap:6px">
+                <button class="btn btn-secondary btn-sm" data-edit-product="${esc(p.id)}">✏️ Изменить</button>
+                <button class="btn btn-danger btn-sm" data-delete-product="${esc(p.id)}" title="Удалить">🗑</button>
+              </div>
+            </div>
+          </div>
+        `).join('')}
       </div>
     </div>
   `;
 }
 
-function renderAddProductModal(products) {
+function renderProductEditorModal(products, editor) {
+  const isEdit = editor.mode === 'edit';
+  const d = editor.data;
   const cats = [...new Set(products.map((p) => p.category))];
+
   return `
-    <div class="modal-backdrop" data-action="close-add-product">
+    <div class="modal-backdrop" data-action="close-product-editor">
       <div class="modal-box" onclick="event.stopPropagation()">
         <div class="card-title">
-          <span>➕ Новый товар</span>
-          <button class="btn btn-secondary btn-sm" data-action="close-add-product">✕</button>
+          <span>${isEdit ? '✏️ Редактировать товар' : '➕ Новый товар'}</span>
+          <button class="btn btn-secondary btn-sm" data-action="close-product-editor">✕</button>
         </div>
-        <form id="add-product-form" class="form-grid">
-          <div class="field"><label>Название *</label><input name="name" class="input" placeholder="Кефир фермерский 2.5%" required /></div>
+
+        <form id="product-editor-form" class="form-grid">
+          <div class="field">
+            <label>Фотография товара (загрузите с компьютера или телефона)</label>
+            <div class="photo-uploader">
+              <div class="photo-preview-box" id="editor-photo-preview">
+                ${d.image ? `<img src="${esc(d.image)}" alt="Превью" />` : `<span>${esc(d.emoji || '🛒')}</span>`}
+              </div>
+              <div class="photo-upload-controls">
+                <label class="file-upload-label">
+                  📁 Выбрать фото с устройства
+                  <input id="editor-photo-file" type="file" accept="image/*" />
+                </label>
+                <input id="editor-image-url" name="image" class="input" style="padding:8px 10px;font-size:12.5px" placeholder="Или вставьте ссылку https://..." value="${esc(d.image || '')}" />
+                ${d.image ? `<button type="button" class="btn btn-danger btn-sm" style="width:fit-content" data-action="clear-editor-photo">Убрать фото</button>` : ''}
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Название товара *</label>
+            <input name="name" class="input" placeholder="Например, Кефир фермерский 2.5%" value="${esc(d.name || '')}" required />
+          </div>
+
           <div class="form-row-2">
             <div class="field">
-              <label>Категория *</label>
-              <input name="category" list="cat-list" class="input" placeholder="Молочное и сыры" required />
+              <label>Категория (выберите или введите новую) *</label>
+              <input name="category" list="cat-list" class="input" placeholder="Молочное и сыры" value="${esc(d.category || '')}" required />
               <datalist id="cat-list">
                 ${cats.map((c) => `<option value="${esc(c)}"></option>`).join('')}
-                <option value="Бытовая химия"></option><option value="Заморозка"></option>
+                <option value="Бытовая химия"></option>
+                <option value="Заморозка"></option>
+                <option value="Готовая еда"></option>
               </datalist>
             </div>
-            <div class="field"><label>Эмодзи</label><input name="emoji" class="input" value="🛒" /></div>
+            <div class="field">
+              <label>Эмодзи (если без фото)</label>
+              <input name="emoji" class="input" value="${esc(d.emoji || '🛒')}" />
+            </div>
           </div>
+
           <div class="form-row-2">
-            <div class="field"><label>Цена (₽) *</label><input name="price" type="number" min="1" class="input" placeholder="149" required /></div>
-            <div class="field"><label>Старая цена</label><input name="oldPrice" type="number" min="1" class="input" placeholder="189" /></div>
+            <div class="field">
+              <label>Цена (₽) *</label>
+              <input name="price" type="number" min="1" class="input" value="${esc(d.price || '')}" required />
+            </div>
+            <div class="field">
+              <label>Старая цена (для скидки)</label>
+              <input name="oldPrice" type="number" min="1" class="input" placeholder="Необязательно" value="${esc(d.oldPrice || '')}" />
+            </div>
           </div>
+
           <div class="form-row-2">
-            <div class="field"><label>Ед. изм.</label><select name="unit" class="input"><option value="шт">шт</option><option value="уп">уп</option><option value="л">л</option></select></div>
-            <div class="field"><label>Шаг веса (кг)</label><input name="step" type="number" step="0.1" value="0.5" class="input" /></div>
+            <div class="field">
+              <label>Единица измерения</label>
+              <select name="unit" class="input">
+                <option value="шт" ${d.unit === 'шт' ? 'selected' : ''}>шт</option>
+                <option value="уп" ${d.unit === 'уп' ? 'selected' : ''}>уп</option>
+                <option value="л" ${d.unit === 'л' ? 'selected' : ''}>л</option>
+                <option value="кг" ${d.unit === 'кг' ? 'selected' : ''}>кг</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Шаг веса (если весовой, кг)</label>
+              <input name="step" type="number" step="0.1" min="0.1" value="${esc(d.step || 0.5)}" class="input" />
+            </div>
           </div>
-          <div class="field"><label>Описание</label><input name="description" class="input" placeholder="Свежий продукт" /></div>
-          <div class="field"><label>Ссылка на фото (необяз.)</label><input name="image" class="input" placeholder="https://..." /></div>
-          <div style="display:flex;gap:14px;flex-wrap:wrap">
-            <label style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px"><input type="checkbox" name="weighted" /> ⚖️ Весовой</label>
-            <label style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px"><input type="checkbox" name="hit" /> 🔥 Хит</label>
+
+          <div class="field">
+            <label>Описание</label>
+            <input name="description" class="input" placeholder="Свежий продукт, вес / состав" value="${esc(d.description || '')}" />
           </div>
-          <button type="submit" class="btn btn-primary btn-block">Добавить на витрину</button>
+
+          <div style="display:flex;gap:16px;flex-wrap:wrap;padding:4px 0">
+            <label style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px">
+              <input type="checkbox" name="weighted" ${d.weighted ? 'checked' : ''} /> ⚖️ Весовой (кг)
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px">
+              <input type="checkbox" name="hit" ${d.hit ? 'checked' : ''} /> 🔥 Хит продаж
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px">
+              <input type="checkbox" name="inStock" ${d.inStock !== false ? 'checked' : ''} /> ✓ В наличии
+            </label>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block" style="min-height:46px">
+            ${isEdit ? '💾 Сохранить изменения' : '➕ Добавить товар на витрину'}
+          </button>
         </form>
       </div>
     </div>
@@ -1151,9 +1385,10 @@ function renderAdminPickers(pickers, orders) {
       <div class="card-title">Сборщики (${pickers.length})</div>
       ${pickers.map((pk) => {
         const inWork = orders.filter((o) => o.pickerId === pk.id && o.status === 'picking').length;
+        const done = orders.filter((o) => o.pickerId === pk.id && ['ready', 'assigned_courier', 'delivering', 'delivered'].includes(o.status)).length;
         return `
           <div class="cart-row">
-            <div><strong>🧺 ${esc(pk.name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(pk.phone || '—')}</div></div>
+            <div><strong>🧺 ${esc(pk.name)}</strong><div style="font-size:12px;color:var(--text-muted)">${esc(pk.phone || '—')} • Собрано: ${done}</div></div>
             <span class="badge ${inWork ? 'badge-picking' : 'badge-delivered'}">В работе: ${inWork}</span>
           </div>
         `;
@@ -1174,11 +1409,11 @@ function renderPhoneModal(network) {
         </div>
         <div class="info-label">Витрина покупателя</div>
         <div class="url-box">${esc(base)}/</div>
-        <div class="info-label">Администратор</div>
+        <div class="info-label">Администратор (CRM)</div>
         <div class="url-box">${esc(base)}${sep}/admin</div>
-        <div class="info-label">Сборщик</div>
+        <div class="info-label">Терминал сборщика</div>
         <div class="url-box">${esc(base)}${sep}/picker</div>
-        <div class="info-label">Курьер</div>
+        <div class="info-label">Приложение курьера</div>
         <div class="url-box">${esc(base)}${sep}/courier</div>
         <div style="display:flex;justify-content:space-between;margin-top:14px">
           <button class="btn btn-danger btn-sm" data-action="reset-demo">Сбросить заказы</button>
@@ -1189,11 +1424,13 @@ function renderPhoneModal(network) {
   `;
 }
 
-// ================= 3. PICKER PORTAL =================
+// ================= 3. PRO PICKER TERMINAL =================
 function renderPickerView() {
   const { pickers, orders } = ui.state;
   const me = pickers.find((p) => p.id === ui.selectedPickerId) || pickers[0];
   const myPickingOrders = orders.filter((o) => o.status === 'picking');
+  const readyCount = orders.filter((o) => o.status === 'ready').length;
+  const doneToday = orders.filter((o) => ['ready', 'assigned_courier', 'delivering', 'delivered'].includes(o.status)).length;
 
   return `
     <div class="portal-shell">
@@ -1203,18 +1440,35 @@ function renderPickerView() {
             <img class="brand-logo-img" src="./logo.jpg" alt="Мира и Папа" />
             <div class="brand-text">
               <div class="brand-name" style="color:#fff">Сборщик</div>
-              <div style="font-size:11.5px;color:#9cb3a9">Мира и Папа • весы</div>
+              <div style="font-size:11.5px;color:#9cb3a9">Мира и Папа • терминал сборки</div>
             </div>
           </div>
           <div style="display:flex;gap:6px">
-            <button class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fff" data-nav="/admin">Админ</button>
+            <button class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fff" data-action="toggle-sound">${ui.soundEnabled ? '🔔' : '🔕'}</button>
+            <button class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fff" data-nav="/admin">CRM</button>
             <button class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fff" data-nav="/">Витрина</button>
           </div>
         </div>
+
         <div style="margin-top:10px">
           <select id="picker-select" class="input" style="background:#162922;color:#fff;border-color:#28453a">
-            ${pickers.map((pk) => `<option value="${esc(pk.id)}" ${pk.id === me?.id ? 'selected' : ''}>Сборщик: ${esc(pk.name)}</option>`).join('')}
+            ${pickers.map((pk) => `<option value="${esc(pk.id)}" ${pk.id === me?.id ? 'selected' : ''}>Сотрудник: ${esc(pk.name)}</option>`).join('')}
           </select>
+        </div>
+
+        <div class="picker-stat-strip">
+          <div class="p-stat-box">
+            <div class="p-stat-num">${myPickingOrders.length}</div>
+            <div class="p-stat-lbl">В сборке</div>
+          </div>
+          <div class="p-stat-box">
+            <div class="p-stat-num">${readyCount}</div>
+            <div class="p-stat-lbl">Ждут курьера</div>
+          </div>
+          <div class="p-stat-box">
+            <div class="p-stat-num">${doneToday}</div>
+            <div class="p-stat-lbl">Собрано</div>
+          </div>
         </div>
       </header>
 
@@ -1223,18 +1477,25 @@ function renderPickerView() {
           <div class="card empty-state">
             <div class="empty-state-icon">✅</div>
             <div style="font-weight:800;font-size:17px;color:var(--text)">Очередь сборки пуста</div>
-            <p style="font-size:13.5px">Как только администратор перекинет заказ, он мгновенно появится здесь.</p>
+            <p style="font-size:13.5px">Как только администратор перекинет заказ, прозвучит сигнал и он сразу появится здесь с фото каждого товара.</p>
           </div>
         ` : myPickingOrders.map((o) => {
           const pickedCount = o.items.filter((i) => i.picked || i.unavailable).length;
+          const pct = Math.round((pickedCount / Math.max(1, o.items.length)) * 100);
           return `
             <div class="card">
               <div class="card-title">
                 <span>Заказ ${esc(o.id)}</span>
-                <span class="badge badge-picking">Собрано ${pickedCount}/${o.items.length}</span>
+                <span class="badge badge-picking">⏱ ${fmtElapsed(o.createdAt)} • ${pickedCount}/${o.items.length}</span>
               </div>
-              <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px">
-                Клиент: <strong>${esc(o.customerName)}</strong> • Замены: <strong>${esc(REPLACEMENT_LABELS[o.replacementPolicy])}</strong>
+
+              <div class="progress-bar-bg" style="margin-bottom:10px">
+                <div class="progress-bar-fg" style="width:${pct}%"></div>
+              </div>
+
+              <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+                <span>👤 <strong>${esc(o.customerName)}</strong></span>
+                <span>🔄 Замены: <strong>${esc(REPLACEMENT_LABELS[o.replacementPolicy])}</strong></span>
               </div>
               ${o.comment ? `<div class="weight-notice" style="margin-bottom:10px">💬 ${esc(o.comment)}</div>` : ''}
 
@@ -1242,10 +1503,10 @@ function renderPickerView() {
 
               <div class="summary-total" style="margin-bottom:12px">
                 <span>Итого после весов</span>
-                <span>${fmtPrice(o.finalTotal)}</span>
+                <span style="color:var(--brand)">${fmtPrice(o.finalTotal)}</span>
               </div>
-              <button class="btn btn-primary btn-block" style="min-height:48px" data-picker-done="${esc(o.id)}">
-                ✅ Заказ собран — вернуть админу
+              <button class="btn btn-primary btn-block" style="min-height:50px;font-size:15px" data-picker-done="${esc(o.id)}">
+                ✅ Заказ собран (${pickedCount}/${o.items.length}) — вернуть админу
               </button>
             </div>
           `;
@@ -1255,7 +1516,7 @@ function renderPickerView() {
   `;
 }
 
-// ================= 4. COURIER PORTAL =================
+// ================= 4. PRO COURIER APP =================
 function renderCourierView() {
   const { couriers, orders } = ui.state;
   const me = couriers.find((c) => c.id === ui.selectedCourierId) || null;
@@ -1303,7 +1564,7 @@ function renderCourierView() {
                 <div class="field"><label>Имя и фамилия *</label><input name="name" class="input" placeholder="Артём Новиков" required /></div>
                 <div class="field"><label>Телефон *</label><input name="phone" type="tel" class="input" placeholder="+7 999 777-88-99" required /></div>
                 <div class="field"><label>Транспорт</label><select name="transport" class="input"><option>Пеший</option><option>Велосипед</option><option>Самокат</option><option>Авто</option></select></div>
-                <button type="submit" class="btn btn-primary btn-block">🚀 Выйти на линию</button>
+                <button type="submit" class="btn btn-primary btn-block">🚀 Зарегистрироваться и выйти на линию</button>
               </form>
             `}
           </div>
@@ -1314,7 +1575,9 @@ function renderCourierView() {
 
   const sm = COURIER_STATUS_META[me.status] || COURIER_STATUS_META.available;
   const myActive = orders.filter((o) => o.courierId === me.id && ['assigned_courier', 'delivering'].includes(o.status));
-  const myDone = orders.filter((o) => o.courierId === me.id && o.status === 'delivered').slice(0, 6);
+  const myDone = orders.filter((o) => o.courierId === me.id && o.status === 'delivered');
+  const cashSum = myDone.filter((o) => (o.paidMethod || o.paymentMethod) === 'cash').reduce((s, o) => s + (o.paidAmount || o.finalTotal || 0), 0);
+  const cardSum = myDone.filter((o) => (o.paidMethod || o.paymentMethod) !== 'cash').reduce((s, o) => s + (o.paidAmount || o.finalTotal || 0), 0);
 
   return `
     <div class="portal-shell">
@@ -1324,64 +1587,93 @@ function renderCourierView() {
             <img class="brand-logo-img" src="./logo.jpg" alt="Мира и Папа" />
             <div class="brand-text">
               <div class="brand-name" style="color:#fff">${esc(me.name)}</div>
-              <div style="font-size:11.5px;color:#9cb3a9">${esc(me.transport)} • Доставок: ${me.completedCount || 0}</div>
+              <div style="font-size:11.5px;color:#9cb3a9">${esc(me.transport)} • ${esc(me.phone)}</div>
             </div>
           </div>
           <span class="badge ${sm.badge}">${sm.label}</span>
         </div>
+
+        <div class="picker-stat-strip">
+          <div class="p-stat-box">
+            <div class="p-stat-num">${myDone.length}</div>
+            <div class="p-stat-lbl">Доставок</div>
+          </div>
+          <div class="p-stat-box">
+            <div class="p-stat-num">${fmtPrice(cashSum)}</div>
+            <div class="p-stat-lbl">Наличными</div>
+          </div>
+          <div class="p-stat-box">
+            <div class="p-stat-num">${fmtPrice(cardSum)}</div>
+            <div class="p-stat-lbl">Карта / СБП</div>
+          </div>
+        </div>
+
+        <div class="courier-tabs">
+          <button class="c-seg-btn ${ui.courierTab === 'active' ? 'active' : ''}" data-courier-tab="active">📦 Активные (${myActive.length})</button>
+          <button class="c-seg-btn ${ui.courierTab === 'cashbox' ? 'active' : ''}" data-courier-tab="cashbox">💰 Касса и история</button>
+        </div>
+
         <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
           <button class="btn btn-sm ${me.status === 'offline' ? 'btn-primary' : 'btn-secondary'}" data-c-status="${me.status === 'offline' ? 'available' : 'offline'}" data-c-id="${esc(me.id)}">
             ${me.status === 'offline' ? '🟢 На линию' : '⚫ Со смены'}
           </button>
           <button class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fff" data-action="logout-courier">Сменить</button>
-          <button class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fff" data-nav="/admin">Админ</button>
+          <button class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fff" data-nav="/admin">CRM</button>
           <button class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fff" data-nav="/">Витрина</button>
         </div>
       </header>
 
       <div class="c-section">
-        ${myActive.length === 0 ? `
+        ${ui.courierTab === 'active' ? (myActive.length === 0 ? `
           <div class="card empty-state">
             <div class="empty-state-icon">📡</div>
             <div style="font-weight:800;font-size:16.5px;color:var(--text)">
-              ${me.status === 'offline' ? 'Вы не на смене' : 'На линии — ждём заказов'}
+              ${me.status === 'offline' ? 'Вы не на смене' : 'На линии — ждём назначения'}
             </div>
-            <p style="font-size:13.5px">Назначенный администратором заказ сразу появится здесь.</p>
+            <p style="font-size:13.5px">Как только администратор назначит вам собранный заказ, он сразу появится здесь со звуком.</p>
           </div>
         ` : myActive.map((o) => {
           const meta = STATUS_META[o.status] || STATUS_META.assigned_courier;
           const payMethod = ui.courierPaySelection[o.id] || o.paymentMethod || 'card_courier';
+          const mapUrl = `https://yandex.ru/maps/?text=${encodeURIComponent(o.address)}`;
           return `
             <div class="card">
               <div class="card-title">
-                <span>${esc(o.id)}</span>
-                <span class="badge ${meta.badge}">${meta.short}</span>
+                <span>Заказ ${esc(o.id)}</span>
+                <span class="badge ${meta.badge}">⏱ ${fmtElapsed(o.createdAt)} • ${meta.short}</span>
               </div>
-              <div style="font-size:16.5px;font-weight:800">${esc(o.address)}</div>
-              <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px">
-                ${[o.apartment && `кв. ${o.apartment}`, o.entrance && `под. ${o.entrance}`, o.floor && `эт. ${o.floor}`].filter(Boolean).join(', ')}
+
+              <div class="courier-addr-box">
+                <div style="font-size:11px;color:#9cb3a9;font-weight:800;text-transform:uppercase">Адрес доставки</div>
+                <div style="font-size:17px;font-weight:800;margin-top:2px">${esc(o.address)}</div>
+                <div style="font-size:13px;color:#d1fae5;margin-top:2px">
+                  ${[o.apartment && `кв. ${o.apartment}`, o.entrance && `подъезд ${o.entrance}`, o.floor && `этаж ${o.floor}`].filter(Boolean).join(' • ') || 'Частный дом / без кв.'}
+                </div>
+                <div class="courier-addr-actions">
+                  <a class="btn btn-sm" style="background:rgba(255,255,255,0.16);color:#fff" href="${mapUrl}" target="_blank" rel="noopener">🗺️ На карте</a>
+                  ${o.customerPhone ? `<a class="btn btn-primary btn-sm" href="tel:${esc(o.customerPhone)}">📞 Позвонить</a>` : `<span class="btn btn-sm" style="opacity:0.5">Нет тел.</span>`}
+                </div>
               </div>
+
               ${o.comment ? `<div class="weight-notice" style="margin-bottom:10px">💬 ${esc(o.comment)}</div>` : ''}
 
-              <div style="display:flex;justify-content:space-between;align-items:center;padding:11px;background:var(--surface-soft);border-radius:13px;margin-bottom:10px;gap:8px">
-                <div>
-                  <div style="font-size:11.5px;color:var(--text-muted)">${esc(o.customerName)}</div>
-                  <div style="font-size:18px;font-weight:800">${fmtPrice(o.finalTotal)}</div>
-                </div>
-                ${o.customerPhone ? `<a class="btn btn-dark btn-sm" href="tel:${esc(o.customerPhone)}">📞 Позвонить</a>` : ''}
-              </div>
-
-              <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">
-                ${o.items.filter((i) => !i.unavailable).map((i) => `${i.name} (${fmtQty(i.actualQty, i.unit, i.weighted)})`).join(', ')}
+              <div style="background:var(--surface-soft);border-radius:13px;padding:10px 12px;margin-bottom:12px">
+                <div style="font-size:11px;font-weight:800;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px">Пакет (${o.items.filter((i) => !i.unavailable).length} поз.)</div>
+                ${o.items.filter((i) => !i.unavailable).map((i) => `
+                  <div style="display:flex;justify-content:space-between;font-size:13px;padding:2px 0">
+                    <span>${esc(i.emoji)} ${esc(i.name)}</span>
+                    <strong>${fmtQty(i.actualQty, i.unit, i.weighted)}</strong>
+                  </div>
+                `).join('')}
               </div>
 
               ${o.status === 'assigned_courier' ? `
-                <button class="btn btn-blue btn-block" style="min-height:48px" data-courier-pickup="${esc(o.id)}">
-                  📦 Забрал в магазине — в путь
+                <button class="btn btn-blue btn-block" style="min-height:50px;font-size:15px" data-courier-pickup="${esc(o.id)}">
+                  📦 Забрал в магазине — выезжаю
                 </button>
               ` : `
                 <div style="background:var(--surface-soft);border-radius:14px;padding:12px;margin-bottom:10px">
-                  <div style="font-size:11px;font-weight:800;color:var(--text-muted);margin-bottom:7px;text-transform:uppercase">Оплата от клиента</div>
+                  <div style="font-size:11px;font-weight:800;color:var(--text-muted);margin-bottom:7px;text-transform:uppercase">Фактическая оплата от клиента</div>
                   <div class="radio-group-4">
                     <button class="radio-pill ${payMethod === 'card_courier' ? 'active' : ''}" data-c-pay="card_courier" data-order-id="${esc(o.id)}">💳 Картой</button>
                     <button class="radio-pill ${payMethod === 'cash' ? 'active' : ''}" data-c-pay="cash" data-order-id="${esc(o.id)}">💵 Наличные</button>
@@ -1389,25 +1681,34 @@ function renderCourierView() {
                     <button class="radio-pill ${payMethod === 'online' ? 'active' : ''}" data-c-pay="online" data-order-id="${esc(o.id)}">🌐 Онлайн</button>
                   </div>
                 </div>
-                <button class="btn btn-primary btn-block" style="min-height:48px" data-courier-deliver="${esc(o.id)}">
+                <button class="btn btn-primary btn-block" style="min-height:50px;font-size:15px" data-courier-deliver="${esc(o.id)}">
                   ✅ Доставлен и оплачен (${fmtPrice(o.finalTotal)})
                 </button>
               `}
             </div>
           `;
-        }).join('')}
+        }).join('')) : `
+          <div class="card">
+            <div class="card-title">💰 Сверка кассы курьера</div>
+            <div class="summary-line"><span>Наличные к сдаче в кассу</span><strong>${fmtPrice(cashSum)}</strong></div>
+            <div class="summary-line"><span>Безнал (Терминал / СБП / Онлайн)</span><strong>${fmtPrice(cardSum)}</strong></div>
+            <div class="summary-total"><span>Всего принято за смену</span><span style="color:var(--brand)">${fmtPrice(cashSum + cardSum)}</span></div>
+          </div>
 
-        ${myDone.length > 0 ? `
-          <div style="font-weight:800;font-size:13.5px;color:var(--text-muted)">Выполнено</div>
-          ${myDone.map((o) => `
-            <div class="card" style="padding:11px 14px;opacity:0.85">
+          ${myDone.length === 0 ? `
+            <div class="card empty-state"><div style="font-size:13.5px">Выполненных заказов пока нет.</div></div>
+          ` : myDone.map((o) => `
+            <div class="card" style="padding:12px 14px">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                <strong style="font-size:13.5px">${esc(o.id)} • ${esc(o.address)}</strong>
+                <div>
+                  <strong style="font-size:14px">${esc(o.id)} • ${esc(o.address)}</strong>
+                  <div style="font-size:11.5px;color:var(--text-muted)">${fmtTime(o.paidAt || o.updatedAt)} • ${esc(PAYMENT_LABELS[o.paidMethod || o.paymentMethod])}</div>
+                </div>
                 <span class="badge badge-delivered">✅ ${fmtPrice(o.finalTotal)}</span>
               </div>
             </div>
           `).join('')}
-        ` : ''}
+        `}
       </div>
     </div>
   `;
@@ -1424,10 +1725,12 @@ function bindEvents() {
   if (aProdSearch) aProdSearch.addEventListener('input', (e) => { ui.productSearch = e.target.value; render(); });
 
   document.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => { ui.category = b.getAttribute('data-cat'); render(); }));
+  document.querySelectorAll('[data-admin-cat]').forEach((b) => b.addEventListener('click', () => { ui.productCatFilter = b.getAttribute('data-admin-cat'); render(); }));
   document.querySelectorAll('[data-c-tab]').forEach((b) => b.addEventListener('click', () => { ui.customerTab = b.getAttribute('data-c-tab'); window.scrollTo({ top: 0 }); render(); }));
   document.querySelectorAll('[data-a-tab]').forEach((b) => b.addEventListener('click', () => { ui.adminTab = b.getAttribute('data-a-tab'); render(); }));
   document.querySelectorAll('[data-o-filter]').forEach((b) => b.addEventListener('click', () => { ui.orderFilter = b.getAttribute('data-o-filter'); render(); }));
   document.querySelectorAll('[data-select-order]').forEach((el) => el.addEventListener('click', () => { ui.selectedOrderId = el.getAttribute('data-select-order'); render(); }));
+  document.querySelectorAll('[data-courier-tab]').forEach((b) => b.addEventListener('click', () => { ui.courierTab = b.getAttribute('data-courier-tab'); render(); }));
 
   document.querySelectorAll('[data-cart-inc]').forEach((b) => b.addEventListener('click', () => updateCartQty(b.getAttribute('data-cart-inc'), 1)));
   document.querySelectorAll('[data-cart-dec]').forEach((b) => b.addEventListener('click', () => updateCartQty(b.getAttribute('data-cart-dec'), -1)));
@@ -1444,6 +1747,14 @@ function bindEvents() {
     render();
   }));
 
+  // Open product editor for ANY existing product
+  document.querySelectorAll('[data-edit-product]').forEach((b) => b.addEventListener('click', () => {
+    const prod = ui.state.products.find((p) => p.id === b.getAttribute('data-edit-product'));
+    if (!prod) return;
+    ui.productEditor = { mode: 'edit', data: structuredClone(prod) };
+    render();
+  }));
+
   document.querySelectorAll('[data-action]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const act = btn.getAttribute('data-action');
@@ -1455,8 +1766,14 @@ function bindEvents() {
       else if (act === 'toggle-sound') { ui.soundEnabled = !ui.soundEnabled; if (ui.soundEnabled) playChime(); render(); }
       else if (act === 'open-phone-modal') { ui.showPhoneModal = true; render(); }
       else if (act === 'close-phone-modal') { ui.showPhoneModal = false; render(); }
-      else if (act === 'open-add-product') { ui.showAddProductModal = true; render(); }
-      else if (act === 'close-add-product') { ui.showAddProductModal = false; render(); }
+      else if (act === 'open-add-product') {
+        ui.productEditor = { mode: 'create', data: { name: '', category: '', price: '', oldPrice: '', unit: 'шт', step: 0.5, weighted: false, hit: false, inStock: true, emoji: '🛒', image: '', description: '' } };
+        render();
+      }
+      else if (act === 'close-product-editor') { ui.productEditor = null; render(); }
+      else if (act === 'clear-editor-photo') {
+        if (ui.productEditor) { ui.productEditor.data.image = ''; render(); }
+      }
       else if (act === 'logout-courier') { ui.selectedCourierId = ''; localStorage.removeItem('mp2_courier_id'); render(); }
       else if (act === 'reset-demo') {
         if (confirm('Очистить тестовые заказы и восстановить 30 товаров?')) {
@@ -1467,6 +1784,63 @@ function bindEvents() {
       }
     });
   });
+
+  // Upload photo from computer/phone with live compression & preview
+  const photoFile = document.getElementById('editor-photo-file');
+  if (photoFile) {
+    photoFile.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file || !ui.productEditor) return;
+      try {
+        showToast('Сжимаем фото...', 'info');
+        const dataUrl = await compressImageFile(file);
+        ui.productEditor.data.image = dataUrl;
+        const urlInp = document.getElementById('editor-image-url');
+        if (urlInp) urlInp.value = dataUrl;
+        const prev = document.getElementById('editor-photo-preview');
+        if (prev) prev.innerHTML = `<img src="${dataUrl}" alt="Превью" />`;
+        showToast('Фото готово! Нажмите «Сохранить».', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  }
+
+  // Unified Product Editor Submit (Create OR Edit)
+  const editorForm = document.getElementById('product-editor-form');
+  if (editorForm && ui.productEditor) {
+    editorForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(editorForm);
+      const payload = {
+        name: fd.get('name'),
+        category: fd.get('category'),
+        price: Number(fd.get('price')),
+        oldPrice: fd.get('oldPrice') ? Number(fd.get('oldPrice')) : null,
+        unit: fd.get('unit'),
+        step: Number(fd.get('step')) || 0.5,
+        description: fd.get('description'),
+        image: fd.get('image'),
+        emoji: fd.get('emoji') || '🛒',
+        weighted: fd.get('weighted') === 'on',
+        hit: fd.get('hit') === 'on',
+        inStock: fd.get('inStock') === 'on'
+      };
+      try {
+        if (ui.productEditor.mode === 'edit') {
+          await api(`/api/products/${encodeURIComponent(ui.productEditor.data.id)}`, 'PATCH', payload);
+          showToast('Товар обновлён на витрине!', 'success');
+        } else {
+          await api('/api/products', 'POST', payload);
+          showToast('Новый товар добавлен!', 'success');
+        }
+        ui.productEditor = null;
+        render();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+  }
 
   document.querySelectorAll('[data-manual-status]').forEach((sel) => {
     sel.addEventListener('change', async () => {
@@ -1579,34 +1953,11 @@ function bindEvents() {
     showToast(`🎉 Заказ ${oid} доставлен и оплачен!`, 'success');
   }));
 
-  const addProdForm = document.getElementById('add-product-form');
-  if (addProdForm) {
-    addProdForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(addProdForm);
-      await api('/api/products', 'POST', {
-        name: fd.get('name'), category: fd.get('category'), price: Number(fd.get('price')),
-        oldPrice: fd.get('oldPrice') ? Number(fd.get('oldPrice')) : null,
-        unit: fd.get('unit'), step: Number(fd.get('step')) || 0.5,
-        description: fd.get('description'), image: fd.get('image'), emoji: fd.get('emoji') || '🛒',
-        weighted: fd.get('weighted') === 'on', hit: fd.get('hit') === 'on'
-      });
-      ui.showAddProductModal = false;
-      showToast('Товар добавлен!', 'success');
-    });
-  }
   document.querySelectorAll('[data-toggle-stock]').forEach((b) => b.addEventListener('click', async () => {
     const id = b.getAttribute('data-toggle-stock');
     const prod = ui.state.products.find((p) => p.id === id);
     if (!prod) return;
     await api(`/api/products/${encodeURIComponent(id)}`, 'PATCH', { inStock: !prod.inStock });
-  }));
-  document.querySelectorAll('[data-save-price]').forEach((b) => b.addEventListener('click', async () => {
-    const id = b.getAttribute('data-save-price');
-    const val = Number(document.querySelector(`[data-price-input="${id}"]`)?.value);
-    if (!val || val <= 0) return;
-    await api(`/api/products/${encodeURIComponent(id)}`, 'PATCH', { price: val });
-    showToast('Цена обновлена', 'success');
   }));
   document.querySelectorAll('[data-delete-product]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('Удалить товар?')) return;

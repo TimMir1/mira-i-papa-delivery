@@ -975,3 +975,265 @@ button {
 
 .empty-state { text-align: center; padding: 32px 16px; color: var(--text-muted); }
 .empty-state-icon { font-size: 40px; margin-bottom: 6px; }
+
+
+/* ================= V4 PRO CRM, PHOTO UPLOADER, PICKER TERMINAL & COURIER PRO ================= */
+
+/* Pipeline & Revenue Strip in Admin CRM */
+.pipeline-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+  scrollbar-width: none;
+}
+.pipeline-strip::-webkit-scrollbar { display: none; }
+.pipe-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s;
+}
+.pipe-pill.active {
+  background: var(--slate-900);
+  color: #fff;
+  border-color: var(--slate-900);
+}
+.pipe-count {
+  background: var(--surface-soft);
+  color: var(--text);
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+}
+.pipe-pill.active .pipe-count {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.payment-breakdown {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.pay-chip {
+  background: var(--surface-soft);
+  border-radius: 10px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.pay-chip strong { color: var(--text); }
+
+/* Order Timeline */
+.timeline {
+  border-left: 2px solid var(--border);
+  margin: 12px 0 4px 8px;
+  padding-left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.tl-item { position: relative; font-size: 12.5px; }
+.tl-item::before {
+  content: '';
+  position: absolute;
+  left: -20px;
+  top: 4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--brand);
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+.tl-time { font-weight: 800; color: var(--text-muted); margin-right: 6px; }
+
+/* Photo Upload Dropzone */
+.photo-uploader {
+  border: 2px dashed #cbd5e1;
+  border-radius: 16px;
+  padding: 14px;
+  background: var(--surface-soft);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.photo-preview-box {
+  width: 92px;
+  height: 74px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32px;
+  flex-shrink: 0;
+}
+.photo-preview-box img { width: 100%; height: 100%; object-fit: cover; }
+.photo-upload-controls {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.file-upload-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 11px;
+  background: var(--slate-900);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  width: fit-content;
+}
+.file-upload-label input[type="file"] { display: none; }
+
+/* Admin Catalog Pro Cards */
+.admin-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+.admin-prod-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: box-shadow 0.15s;
+}
+.admin-prod-card:hover { box-shadow: var(--shadow); }
+.admin-prod-card.hidden-prod { opacity: 0.58; background: #fafbfa; }
+.admin-prod-top {
+  display: flex;
+  gap: 11px;
+  align-items: flex-start;
+}
+.admin-prod-img {
+  width: 68px;
+  height: 68px;
+  border-radius: 13px;
+  object-fit: cover;
+  background: var(--surface-soft);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30px;
+}
+.admin-prod-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--surface-soft);
+}
+
+/* CRM Customer Cards */
+.crm-customer-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Pro Picker Terminal */
+.picker-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.p-stat-box {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 13px;
+  padding: 9px 10px;
+  text-align: center;
+}
+.p-stat-num { font-size: 18px; font-weight: 800; color: #fff; }
+.p-stat-lbl { font-size: 10.5px; color: #9cb3a9; font-weight: 700; }
+
+.picker-item-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  object-fit: cover;
+  background: var(--surface-soft);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+}
+.delta-chip {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: #b45309;
+}
+
+/* Pro Courier App */
+.courier-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 4px;
+  border-radius: 13px;
+  margin-top: 12px;
+}
+.c-seg-btn {
+  padding: 8px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #9cb3a9;
+  text-align: center;
+}
+.c-seg-btn.active { background: var(--brand); color: #fff; }
+
+.courier-addr-box {
+  background: linear-gradient(135deg, #0c1813, #173026);
+  color: #fff;
+  border-radius: 16px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+.courier-addr-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}

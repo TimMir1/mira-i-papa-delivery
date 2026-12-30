@@ -391,13 +391,30 @@ export async function firebaseApi(url, method = 'GET', body = null) {
     const patch = {};
     if (typeof body.inStock === 'boolean') patch.inStock = body.inStock;
     if (typeof body.hit === 'boolean') patch.hit = body.hit;
+    if (typeof body.weighted === 'boolean') {
+      patch.weighted = body.weighted;
+      patch.unit = body.weighted ? 'кг' : String(body.unit || 'шт');
+    } else if (body.unit) {
+      patch.unit = String(body.unit).trim();
+    }
+    if (body.step !== undefined) {
+      const s = Number(body.step);
+      if (!Number.isNaN(s) && s > 0) {
+        patch.step = s;
+        patch.minQty = s;
+      }
+    }
     if (body.price !== undefined) patch.price = Math.max(1, Math.round(Number(body.price)));
     if ('oldPrice' in body) {
       const op = body.oldPrice ? Math.round(Number(body.oldPrice)) : null;
-      patch.oldPrice = op && op > (patch.price || 0) ? op : null;
+      const basePrice = patch.price ?? cache.products.find((x) => x.id === prodId)?.price ?? 0;
+      patch.oldPrice = op && op > basePrice ? op : null;
     }
-    if (body.category) patch.category = String(body.category).trim();
-    if (body.name) patch.name = String(body.name).trim();
+    if (body.category && String(body.category).trim()) patch.category = String(body.category).trim();
+    if (body.name && String(body.name).trim()) patch.name = String(body.name).trim();
+    if (body.description !== undefined) patch.description = String(body.description).trim();
+    if (body.emoji !== undefined && String(body.emoji).trim()) patch.emoji = String(body.emoji).trim();
+    if (body.image !== undefined) patch.image = String(body.image).trim();
     await updateDoc(doc(db, 'products', prodId), patch);
     return { ok: true };
   }

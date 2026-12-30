@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mira-i-papa-v3';
+const CACHE_NAME = 'mira-i-papa-v4';
 const ASSETS = ['./manifest.json', './logo.jpg', './styles.css', './app.js', './local-engine.js', './firebase-engine.js'];
 
 self.addEventListener('install', (event) => {

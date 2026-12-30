@@ -324,6 +324,16 @@ export async function localApi(url, method = 'GET', body = null) {
     const prod = db.products[idx];
     if (typeof body.inStock === 'boolean') prod.inStock = body.inStock;
     if (typeof body.hit === 'boolean') prod.hit = body.hit;
+    if (typeof body.weighted === 'boolean') {
+      prod.weighted = body.weighted;
+      prod.unit = body.weighted ? 'кг' : String(body.unit || prod.unit || 'шт');
+    } else if (body.unit) {
+      prod.unit = String(body.unit).trim();
+    }
+    if (body.step !== undefined) {
+      const s = Number(body.step);
+      if (!Number.isNaN(s) && s > 0) { prod.step = s; prod.minQty = s; }
+    }
     if (body.price !== undefined) prod.price = Math.max(1, Math.round(Number(body.price)));
     if ('oldPrice' in body) {
       const op = body.oldPrice ? Math.round(Number(body.oldPrice)) : null;
@@ -331,6 +341,9 @@ export async function localApi(url, method = 'GET', body = null) {
     }
     if (body.category) prod.category = String(body.category).trim();
     if (body.name) prod.name = String(body.name).trim();
+    if (body.description !== undefined) prod.description = String(body.description).trim();
+    if (body.emoji !== undefined && String(body.emoji).trim()) prod.emoji = String(body.emoji).trim();
+    if (body.image !== undefined) prod.image = String(body.image).trim();
     saveDB(db, 'state_update');
     return { product: prod };
   }
