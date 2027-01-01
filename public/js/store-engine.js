@@ -252,25 +252,30 @@ export function calculateCartPricing(items, store, { promoCode = null, useBonuse
 }
 
 function recalcOrder(order) {
+  let subtotal = 0;
+  let requested = 0;
   for (const item of order.items) {
-    if (item.unavailable) {
-      item.lineTotal = 0;
-    } else {
-      const qty = Number(item.actualQty ?? item.requestedQty) || 0;
-      item.lineTotal = Math.round(item.price * qty);
-    }
+    const qty = Number(item.actualQty ?? item.requestedQty) || 0;
+    item.lineTotal = item.unavailable ? 0 : Math.round(item.price * qty);
+    if (!item.unavailable) subtotal += item.lineTotal;
+    if (!item.substituteFor) requested += Math.round(item.price * (Number(item.requestedQty) || 0));
   }
-  const pricing = calculateCartPricing(order.items, state.store, {
-    promoCode: order.appliedPromoObj || null,
-    useBonuses: order.bonusUsed || 0,
-    customerBonusBalance: order.bonusUsed || 0
-  });
-  order.subtotal = pricing.itemsSubtotal;
-  order.promoDiscount = pricing.promoDiscount;
-  order.bonusUsed = pricing.bonusDiscount;
-  order.deliveryFee = pricing.deliveryFee;
-  order.serviceFee = pricing.serviceFee;
-  order.finalTotal = pricing.finalTotal;
+  // Discounts (promo / bonuses) are derived from the order as created, so they survive re-weighing
+  // without needing extra Firestore fields. Delivery fee stays as promised at checkout.
+  const fee = Number(order.deliveryFee || 0);
+  const estimated = Number(order.estimatedTotal ?? (requested + fee));
+  const adjustment = requested + fee - estimated;
+  order.subtotal = subtotal;
+  order.finalTotal = Math.max(0, subtotal + fee - adjustment);
+}
+
+// Prepaid (online) settlement: held amount vs actual total after weighing
+export function settlementInfo(order) {
+  const prepaid = order.paymentStatus === 'paid' && order.paidMethod === 'online';
+  const held = prepaid ? Number(order.paidAmount || 0) : 0;
+  const final = Number(order.finalTotal || 0);
+  const settled = prepaid && order.status === 'delivered';
+  return { prepaid, held, final, diff: prepaid ? final - held : 0, settled };
 }
 
 export function addAuditLog(action, actor, target, details = '') {
@@ -546,8 +551,12 @@ export async function createOrder(payload) {
   if (!orderItems.length) throw new Error('Корзина пуста');
 
   // Never fake online bank payment success!
-  const allowedPay = ['card_courier', 'cash', 'transfer'];
+  const allowedPay = ['card_courier', 'cash', 'transfer', 'online'];
   const paymentMethod = allowedPay.includes(payload.paymentMethod) ? payload.paymentMethod : 'card_courier';
+  const isOnline = paymentMethod === 'online';
+  if (isOnline && state.store.paymentMode !== 'test') {
+    throw new Error('Онлайн-оплата пока не подключена. Выберите оплату при получении.');
+  }
 
   const promoObj = payload.promoCode
     ? state.promocodes.find((p) => p.active && p.code.toUpperCase() === String(payload.promoCode).trim().toUpperCase())
@@ -581,15 +590,16 @@ export async function createOrder(payload) {
       payload.leaveAtDoor ? 'Оставить у двери' : '',
       payload.dontRing ? 'Не звонить в дверь' : '',
       payload.promoCode ? `Промокод: ${payload.promoCode}` : '',
+      isOnline ? 'Предоплата онлайн (тест)' : '',
       `Код выдачи: ${deliveryCode}`,
       String(payload.comment || '').trim()
     ].filter(Boolean).join(' • ').slice(0, 500),
     replacementPolicy: ['call', 'remove', 'replace'].includes(payload.replacementPolicy) ? payload.replacementPolicy : 'call',
     paymentMethod,
-    paymentStatus: 'pending',
-    paidMethod: null,
-    paidAt: null,
-    paidAmount: 0,
+    paymentStatus: isOnline ? 'paid' : 'pending',
+    paidMethod: isOnline ? 'online' : null,
+    paidAt: isOnline ? now : null,
+    paidAmount: isOnline ? pricing.finalTotal : 0,
     items: orderItems.map((i) => ({
       productId: i.productId,
       name: i.name,
@@ -662,6 +672,7 @@ export async function updateOrder(orderId, patch) {
     for (const pi of patch.items) {
       const item = order.items.find((i) => i.productId === pi.productId);
       if (!item) continue;
+      if (typeof pi.note === 'string') item.note = pi.note.slice(0, 200);
       if (typeof pi.picked === 'boolean') item.picked = pi.picked;
       if (typeof pi.unavailable === 'boolean') {
         item.unavailable = pi.unavailable;
@@ -674,8 +685,22 @@ export async function updateOrder(orderId, patch) {
         }
       }
     }
-    recalcOrder(order);
   }
+
+  if (patch.addItem) {
+    const p = state.products.find((x) => x.id === patch.addItem.productId);
+    if (p) {
+      const qty = Number(patch.addItem.qty) || (p.minQty || 1);
+      order.items.push({
+        productId: p.id, name: p.name, emoji: p.emoji || '🛒', image: p.image || '',
+        price: p.price, unit: p.unit, weighted: Boolean(p.weighted),
+        requestedQty: qty, actualQty: qty, picked: true, unavailable: false,
+        substituteFor: patch.addItem.substituteFor || null, note: '',
+        lineTotal: Math.round(p.price * qty)
+      });
+    }
+  }
+  if (Array.isArray(patch.items) || patch.addItem) recalcOrder(order);
 
   if ('pickerId' in patch) {
     const pk = state.pickers.find((p) => p.id === patch.pickerId);
@@ -691,8 +716,9 @@ export async function updateOrder(orderId, patch) {
   }
 
   if (patch.paymentStatus) {
+    const wasOnline = order.paymentStatus === 'paid' && order.paidMethod === 'online';
     order.paymentStatus = patch.paymentStatus;
-    if (patch.paymentStatus === 'paid') {
+    if (patch.paymentStatus === 'paid' && !wasOnline) {
       order.paidMethod = patch.paidMethod || order.paymentMethod;
       order.paidAt = now;
       order.paidAmount = order.finalTotal;
@@ -748,10 +774,16 @@ export async function updateOrder(orderId, patch) {
     }
 
     // Map 'confirmed' to Firestore-compatible status if needed, keeping full history
+    const prepaidBefore = order.paymentStatus === 'paid' && order.paidMethod === 'online';
+    const heldBefore = Number(order.paidAmount || 0);
     order.status = targetStatus;
+    if (targetStatus === 'delivered' && prepaidBefore) {
+      order.paidAmount = order.finalTotal;
+      patch.settleNote = `итог ${order.finalTotal} ₽, предоплата ${heldBefore} ₽, ${order.finalTotal >= heldBefore ? 'доплата' : 'возврат'} ${Math.abs(order.finalTotal - heldBefore)} ₽`;
+    }
     const actorText = patch.overrideReason
       ? `${patch.actor || 'Администратор'} (обход: ${patch.overrideReason})`
-      : (patch.actor || state.staffSession?.name || 'Система');
+      : ((patch.actor || state.staffSession?.name || 'Система') + (patch.settleNote ? ` — ${patch.settleNote}` : ''));
     order.history = [...(order.history || []), { status: targetStatus, at: now, actor: actorText }];
 
     // Idempotent Loyalty Accrual on delivered
@@ -802,7 +834,8 @@ export async function updateOrder(orderId, patch) {
         productId: i.productId, name: i.name, emoji: i.emoji || '🛒', image: i.image || '',
         price: i.price, unit: i.unit, weighted: Boolean(i.weighted),
         requestedQty: i.requestedQty, actualQty: i.actualQty,
-        picked: Boolean(i.picked), unavailable: Boolean(i.unavailable), lineTotal: i.lineTotal
+        picked: Boolean(i.picked), unavailable: Boolean(i.unavailable), lineTotal: i.lineTotal,
+        substituteFor: i.substituteFor || null, note: i.note || ''
       })),
       subtotal: order.subtotal,
       deliveryFee: order.deliveryFee,
@@ -873,8 +906,8 @@ export async function saveProduct(data, isEdit = false) {
     oldPrice: oldPrice && oldPrice > price ? oldPrice : null,
     unit: weighted ? 'кг' : String(data.unit || 'шт').trim(),
     weighted,
-    step: weighted ? Number(data.step) || 0.5 : 1,
-    minQty: weighted ? Number(data.step) || 0.5 : 1,
+    step: weighted ? 0.1 : 1,
+    minQty: weighted ? 0.3 : 1,
     inStock: data.inStock !== false,
     hit: Boolean(data.hit),
     emoji: String(data.emoji || '🛒'),

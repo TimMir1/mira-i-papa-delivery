@@ -2,6 +2,7 @@
 import { icon } from './icons.js';
 import { smartSearchProducts, POPULAR_QUERIES, getSearchHistory } from './search-engine.js';
 import { calculateCartPricing } from './store-engine.js';
+import { renderProfile, renderTracking } from './customer-extra.js';
 
 export const CUSTOMER_STATUS_META = {
   new: { label: 'Заказ получен', short: 'Получен', step: 1, pct: 14, badge: 'badge-new' },
@@ -44,7 +45,7 @@ export function renderQrSvg(codeText, size = 84) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-label="QR код ${esc(str)}">${rects}</svg>`;
 }
 
-function renderProductCard(p, ui) {
+export function renderProductCard(p, ui) {
   const inCart = Number(ui.cart[p.id] || 0);
   const isFav = ui.favorites.includes(p.id);
   const discountPct = p.oldPrice && p.oldPrice > p.price
@@ -117,7 +118,12 @@ function getCustomerBonusBalance(state, ui) {
 export function renderCustomerView(state, ui) {
   const store = state.store;
   const products = state.products;
-  const activeCategories = state.categories.filter((c) => c.active).sort((a, b) => a.sortOrder - b.sortOrder);
+  // Show only categories that actually have products (no empty/misleading tiles); «Акции» only if there are discounts
+  const activeCategories = state.categories.filter((c) => c.active && (
+    c.name === 'Акции'
+      ? state.products.some((p) => p.oldPrice && p.oldPrice > p.price)
+      : state.products.some((p) => p.category === c.name)
+  )).sort((a, b) => a.sortOrder - b.sortOrder);
   const activeBanners = state.banners.filter((b) => b.active).sort((a, b) => a.sortOrder - b.sortOrder);
 
   // Cart summary
@@ -201,6 +207,20 @@ export function renderCustomerView(state, ui) {
     const recommended = products.filter((p) => p.inStock && !p.hit).slice(0, 8);
 
     bodyHtml = `
+      <section class="promise-strip">
+        <span>${icon('clock', 15)} ${store.etaMinutesMin}–${store.etaMinutesMax} мин</span>
+        <span>${icon('truck', 15)} Бесплатно от ${fmtPrice(store.freeDeliveryFrom)}</span>
+        <span>${icon('checkCircle', 15)} Точный вес при сборке</span>
+      </section>
+
+      <section class="quick-cats">
+        ${activeCategories.map((c) => `
+          <button class="quick-cat" data-action="select-category" data-cat="${esc(c.name)}">
+            <span class="quick-cat-img" style="background:${esc(c.color)}"><img src="${esc(c.image)}" alt="" loading="lazy" /></span>
+            <span class="quick-cat-name">${esc(c.name)}</span>
+          </button>`).join('')}
+      </section>
+
       <!-- 1. Promo Banner Carousel -->
       <section class="section-block" style="margin-top:12px">
         <div class="banner-carousel">
@@ -214,22 +234,6 @@ export function renderCustomerView(state, ui) {
                 <span class="banner-cta">${esc(b.cta)} ${icon('chevronRight', 14)}</span>
               </div>
               <img class="banner-img" src="${esc(b.image)}" alt="${esc(b.title)}" loading="eager" />
-            </button>
-          `).join('')}
-        </div>
-      </section>
-
-      <!-- 2. Categories Photo Tiles -->
-      <section class="section-block">
-        <div class="section-head">
-          <h2 class="section-title">Категории</h2>
-          <button class="section-link" data-action="go-tab" data-tab="catalog">Весь каталог ${icon('chevronRight', 16)}</button>
-        </div>
-        <div class="cat-grid">
-          ${activeCategories.map((c) => `
-            <button class="cat-tile" style="background:${esc(c.color)}" data-action="select-category" data-cat="${esc(c.name)}">
-              <span class="cat-tile-name">${esc(c.name)}</span>
-              <img class="cat-tile-img" src="${esc(c.image)}" alt="${esc(c.name)}" loading="lazy" />
             </button>
           `).join('')}
         </div>
@@ -379,7 +383,7 @@ export function renderCustomerView(state, ui) {
                 <div style="flex:1;min-width:0">
                   <div style="font-size:14px;font-weight:700;line-height:1.25">${esc(item.name)}</div>
                   <div style="font-size:12px;color:var(--text-muted);margin-top:2px">
-                    ${fmtPrice(item.price)}/${esc(item.unit)} ${item.weighted ? '· весовой (итог по весам)' : ''}
+                    ${fmtPrice(item.price)}/${esc(item.unit)} ${item.weighted ? '· цена ориентировочная, итог по факту взвешивания' : ''}
                   </div>
                   <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px">
                     <div class="qty-stepper tabular" style="width:124px;min-height:34px">
@@ -458,6 +462,7 @@ export function renderCustomerView(state, ui) {
           <!-- Checkout Form -->
           <form class="card" id="checkout-form" data-action="submit-order">
             <div style="font-weight:800;font-size:16px;margin-bottom:12px">Оформление доставки</div>
+            ${(ui.profile.savedAddresses || []).length ? `<div class="chip-row" style="padding-top:0">${ui.profile.savedAddresses.map((a) => `<button type="button" class="chip" data-action="use-saved-address" data-id="${esc(a.id)}">${icon('pin', 14)} ${esc(a.label || a.address)}</button>`).join('')}</div>` : ''}
             <div class="grid-2">
               <div class="field"><label>Имя *</label><input class="input" name="customerName" required value="${esc(ui.profile.customerName)}" placeholder="Анна" /></div>
               <div class="field"><label>Телефон *</label><input class="input" name="customerPhone" type="tel" required value="${esc(ui.profile.customerPhone)}" placeholder="+7 999 000-00-00" /></div>
@@ -500,13 +505,15 @@ export function renderCustomerView(state, ui) {
             <div class="field">
               <label>Способ оплаты</label>
               <select class="select" name="paymentMethod">
+                ${store.paymentMode === 'test' ? `<option value="online" ${(ui.profile.paymentMethod || 'online') === 'online' ? 'selected' : ''}>Картой онлайн сейчас (рекомендуем)</option>` : ''}
                 <option value="card_courier" ${ui.profile.paymentMethod === 'card_courier' ? 'selected' : ''}>Картой курьеру при получении</option>
                 <option value="cash" ${ui.profile.paymentMethod === 'cash' ? 'selected' : ''}>Наличными курьеру</option>
                 <option value="transfer" ${ui.profile.paymentMethod === 'transfer' ? 'selected' : ''}>СБП при получении</option>
               </select>
-              <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px">
-                Онлайн-эквайринг подключается после активации банковских реквизитов магазина.
-              </div>
+              ${store.paymentMode === 'test' ? `<div class="note-box">
+                <b>Как при оплате онлайн:</b> сумма удерживается сразу. Весовые товары сборщик взвесит точно — спишем ровно по факту: если вес больше, доплатите разницу, если меньше — вернём.
+                <br/><b style="color:var(--orange)">ТЕСТОВЫЙ РЕЖИМ:</b> реальные деньги не списываются, банк не подключён.
+              </div>` : `<div style="font-size:11.5px;color:var(--text-muted);margin-top:4px">Онлайн-оплата подключается после получения банковских реквизитов магазина.</div>`}
             </div>
             <div class="field"><label>Комментарий сборщику или курьеру</label><textarea class="textarea" name="comment" placeholder="Например: помидоры помягче, бананы чуть зелёные">${esc(ui.profile.comment)}</textarea></div>
 
@@ -520,150 +527,9 @@ export function renderCustomerView(state, ui) {
       </section>
     `;
   } else if (ui.customerTab === 'profile') {
-    const loyCfg = store.loyalty || {};
-    const cardNumber = `MP-${(ui.profile.customerPhone || '0000').replace(/\D/g, '').slice(-4) || '7742'}`;
-
-    bodyHtml = `
-      <section class="section-block anim-fade" style="margin-top:12px">
-        <!-- Virtual Loyalty Card «Мира и Папа Клуб» -->
-        <div class="loyalty-card">
-          <div class="loyalty-card-top">
-            <div>
-              <div style="font-size:12px;font-weight:700;opacity:0.85">Мира и Папа Клуб</div>
-              <div class="loyalty-balance tabular">${bonusBalance} Б</div>
-              <div style="font-size:12px;opacity:0.9">1 бонус = ${loyCfg.bonusRateRub || 1} ₽ · Кешбэк ${loyCfg.cashbackPct || 3}% · Списание до ${loyCfg.maxRedeemPct || 30}%</div>
-              ${!loyCfg.enabled ? `<div style="margin-top:6px;display:inline-block;background:rgba(255,255,255,0.2);padding:3px 8px;border-radius:8px;font-size:11px;font-weight:700">Тестовый режим программы лояльности</div>` : ''}
-            </div>
-            <div class="loyalty-qr-box">
-              ${renderQrSvg(cardNumber, 72)}
-              <span style="font-size:10px;font-weight:800">${esc(cardNumber)}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Profile Quick Actions -->
-        <div class="card" style="margin-top:12px">
-          <div style="font-weight:800;font-size:16px;margin-bottom:10px">Профиль покупателя</div>
-          <div class="grid-2">
-            <div class="field"><label>Ваше имя</label><input class="input" id="prof-name" value="${esc(ui.profile.customerName)}" placeholder="Анна" /></div>
-            <div class="field"><label>Телефон</label><input class="input" id="prof-phone" value="${esc(ui.profile.customerPhone)}" placeholder="+7 999 000-00-00" /></div>
-          </div>
-          <div class="field"><label>Основной адрес доставки</label><input class="input" id="prof-address" value="${esc(ui.profile.address)}" placeholder="ул. Мира, д. 5" /></div>
-          <button class="btn btn-primary btn-sm" data-action="save-profile">${icon('check', 16)} Сохранить профиль</button>
-        </div>
-
-        <!-- Active & Past Orders -->
-        <div class="card">
-          <div class="section-head" style="margin-bottom:10px">
-            <div style="font-weight:800;font-size:16px">Мои заказы (${myOrders.length})</div>
-          </div>
-          ${!myOrders.length
-            ? `<div style="color:var(--text-muted);font-size:13.5px">У вас пока нет оформленных заказов.</div>`
-            : myOrders.map((o) => {
-                const st = CUSTOMER_STATUS_META[o.status] || CUSTOMER_STATUS_META.new;
-                return `
-                  <div style="padding:12px 0;border-bottom:1px solid var(--border)">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-                      <strong>${esc(o.id)}</strong>
-                      <span class="badge ${st.badge}">${esc(st.label)}</span>
-                    </div>
-                    <div style="font-size:12.5px;color:var(--text-muted);margin:4px 0 8px">
-                      ${new Date(o.createdAt).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${(o.items || []).length} поз. · <strong>${fmtPrice(o.finalTotal)}</strong>
-                    </div>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap">
-                      <button class="btn btn-soft btn-sm" data-action="track-order" data-id="${esc(o.id)}">Отследить</button>
-                      <button class="btn btn-primary btn-sm" data-action="reorder" data-id="${esc(o.id)}">${icon('refresh', 14)} Повторить</button>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-        </div>
-
-        <!-- Support & Legal -->
-        <div class="card" style="font-size:13px;color:var(--text-muted)">
-          <div style="font-weight:800;color:var(--text);margin-bottom:6px">Магазин «${esc(store.name)}»</div>
-          <div>${esc(store.address)} · ${esc(store.workingHours)}</div>
-          <div style="margin-top:4px">Телефон поддержки: <a href="tel:${esc(store.phone)}" style="color:var(--green);font-weight:700">${esc(store.phone)}</a></div>
-        </div>
-      </section>
-    `;
+    bodyHtml = renderProfile(state, ui, { myOrders, bonusBalance });
   } else if (ui.customerTab === 'tracking') {
-    const order = state.orders.find((o) => o.id === ui.trackingOrderId) || activeOrder || myOrders[0];
-    if (!order) {
-      bodyHtml = `<div class="card" style="margin-top:16px;text-align:center">Заказ не найден. <button class="btn btn-primary btn-sm" data-action="go-tab" data-tab="home">На главную</button></div>`;
-    } else {
-      const st = CUSTOMER_STATUS_META[order.status] || CUSTOMER_STATUS_META.new;
-      const pickedCount = (order.items || []).filter((i) => i.picked || i.unavailable).length;
-      const totalCount = (order.items || []).length;
-      const steps = [
-        { key: 'new', title: 'Заказ получен' },
-        { key: 'confirmed', title: 'Заказ подтверждён' },
-        { key: 'picking', title: `Собираем продукты (${pickedCount} из ${totalCount})` },
-        { key: 'ready', title: 'Заказ собран и проверен' },
-        { key: 'assigned_courier', title: 'Курьер назначен' },
-        { key: 'delivering', title: 'Курьер в пути к вам' },
-        { key: 'delivered', title: 'Заказ доставлен' }
-      ];
-      bodyHtml = `
-        <section class="section-block anim-fade" style="margin-top:12px">
-          <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <div>
-                <div style="font-size:12px;color:var(--text-muted);font-weight:700">Отслеживание заказа</div>
-                <h2 style="margin:2px 0 0;font-size:20px;font-weight:800">${esc(order.id)}</h2>
-              </div>
-              <span class="badge ${st.badge}">${esc(st.label)}</span>
-            </div>
-
-            <div class="progress-track" style="margin:14px 0 6px"><div class="progress-fill" style="width:${st.pct}%"></div></div>
-            <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-muted)">
-              <span>Ожидаемое время: ${store.etaMinutesMin}–${store.etaMinutesMax} мин</span>
-              <strong class="tabular" style="color:var(--text)">Итого: ${fmtPrice(order.finalTotal)}</strong>
-            </div>
-
-            <div class="timeline">
-              ${steps.map((s, idx) => {
-                const stepNum = idx + 1;
-                const cls = order.status === 'cancelled' ? '' : (st.step > stepNum ? 'done' : (st.step === stepNum ? 'current' : ''));
-                return `<div class="tl-step ${cls}"><span class="tl-dot">${cls === 'done' ? icon('check', 13) : stepNum}</span><span>${esc(s.title)}</span></div>`;
-              }).join('')}
-            </div>
-
-            ${order.courierName ? `
-              <div style="padding:12px;border-radius:14px;background:var(--bg);display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px">
-                <div>
-                  <div style="font-size:11.5px;color:var(--text-muted);font-weight:700">Ваш курьер</div>
-                  <div style="font-weight:800">${esc(order.courierName)}</div>
-                </div>
-                ${order.courierPhone ? `<a class="btn btn-primary btn-sm" href="tel:${esc(order.courierPhone)}">${icon('phone', 15)} Позвонить</a>` : ''}
-              </div>
-            ` : ''}
-
-            ${order.courierGeo && order.status === 'delivering' ? `
-              <div style="margin-top:10px;padding:12px;border-radius:14px;background:var(--green-soft);font-size:13px">
-                <strong>Геолокация курьера активна:</strong>
-                <a href="https://yandex.ru/maps/?pt=${order.courierGeo.lng},${order.courierGeo.lat}&z=16" target="_blank" rel="noopener" style="color:var(--green);font-weight:800;text-decoration:underline;margin-left:6px">Открыть на Яндекс Картах</a>
-              </div>
-            ` : ''}
-
-            <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
-              <div style="font-weight:800;margin-bottom:8px">Состав заказа</div>
-              ${(order.items || []).map((i) => `
-                <div style="display:flex;justify-content:space-between;font-size:13.5px;padding:4px 0;${i.unavailable ? 'text-decoration:line-through;color:var(--text-muted)' : ''}">
-                  <span>${esc(i.name)} (${fmtQty(i.actualQty ?? i.requestedQty, i.unit, i.weighted)})</span>
-                  <strong class="tabular">${i.unavailable ? 'Нет' : fmtPrice(i.lineTotal)}</strong>
-                </div>
-              `).join('')}
-            </div>
-
-            <div style="margin-top:14px;display:flex;gap:8px">
-              <button class="btn btn-soft btn-sm" data-action="go-tab" data-tab="profile">Все заказы</button>
-              <button class="btn btn-primary btn-sm" data-action="go-tab" data-tab="home">В магазин</button>
-            </div>
-          </div>
-        </section>
-      `;
-    }
+    bodyHtml = renderTracking(state, ui, { myOrders, activeOrder });
   }
 
   return `

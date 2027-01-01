@@ -3,7 +3,7 @@ import {
   initStoreEngine, getState, subscribe, loginStaff, logoutStaff,
   createOrder, updateOrder, saveProduct, deleteProduct, adjustStock,
   saveCategory, saveBanner, savePromoCode, updateStoreSettings,
-  saveCourier, updateCourierStatus, savePicker
+  saveCourier, updateCourierStatus, savePicker, settlementInfo
 } from './store-engine.js';
 import { renderCustomerView, renderProductDetailModal } from './customer-view.js';
 import { renderAdminView, renderAdminOrderModal, renderAdminProductModal } from './admin-view.js';
@@ -39,6 +39,7 @@ const ui = {
   useBonuses: false,
   myOrderIds: loadJSON('mp5_my_orders', []),
   trackingOrderId: null,
+  profileSection: 'hub',
   submittingOrder: false,
 
   profile: loadJSON('mp5_profile', {
@@ -53,7 +54,8 @@ const ui = {
     leaveAtDoor: false,
     dontRing: false,
     replacementPolicy: 'call',
-    paymentMethod: 'card_courier',
+    paymentMethod: 'online',
+    savedAddresses: [],
     demoWelcomeBonus: 150
   }),
 
@@ -305,6 +307,7 @@ document.addEventListener('click', async (e) => {
   try {
     if (action === 'go-tab') {
       ui.customerTab = el.dataset.tab;
+      if (el.dataset.tab === 'profile') ui.profileSection = 'hub';
       ui.searchOpen = false;
       ui.searchQuery = '';
       window.scrollTo({ top: 0 });
@@ -443,6 +446,23 @@ document.addEventListener('click', async (e) => {
       window.location.reload();
     }
 
+    else if (action === 'profile-section') {
+      ui.profileSection = el.dataset.section; window.scrollTo({ top: 0 }); render();
+    } else if (action === 'go-tab-profile') {
+      ui.customerTab = 'profile'; ui.profileSection = el.dataset.section || 'hub'; window.scrollTo({ top: 0 }); render();
+    } else if (action === 'use-promo-code') {
+      ui.promoCodeInput = el.dataset.code; ui.customerTab = 'cart'; toast(`Промокод ${el.dataset.code} применён в корзине`); window.scrollTo({ top: 0 }); render();
+    } else if (action === 'use-saved-address') {
+      const a = (ui.profile.savedAddresses || []).find((x) => x.id === el.dataset.id);
+      if (a) {
+        Object.assign(ui.profile, { address: a.address, apartment: a.apartment || '', entrance: a.entrance || '', floor: a.floor || '' });
+        saveJSON('mp5_profile', ui.profile); toast('Адрес выбран'); render();
+      }
+    } else if (action === 'remove-saved-address') {
+      ui.profile.savedAddresses = (ui.profile.savedAddresses || []).filter((x) => x.id !== el.dataset.id);
+      saveJSON('mp5_profile', ui.profile); render();
+    }
+
     // ADMIN ACTIONS
     else if (action === 'admin-tab') {
       ui.adminTab = el.dataset.tab; ui.adminSidebarOpen = false; window.scrollTo({ top: 0 }); render();
@@ -518,6 +538,16 @@ document.addEventListener('click', async (e) => {
       if (!prod) { toast('Товар с таким штрихкодом не найден', { type: 'warn' }); return; }
       await updateOrder(el.dataset.order, { items: [{ productId: prod.id, picked: true, unavailable: false }], actor: 'Сборщик (сканер)' });
       playFeedback(30); toast(`Подтверждено: ${prod.name}`); render();
+    } else if (action === 'picker-weight-step' || action === 'picker-qty-step') {
+      const ord = state.orders.find((o) => o.id === el.dataset.order);
+      const item = ord?.items.find((i) => i.productId === el.dataset.product);
+      if (item) {
+        const cur = Number(item.actualQty ?? item.requestedQty) || 0;
+        let next = Math.max(0, Math.round((cur + Number(el.dataset.delta)) * 100) / 100);
+        if (action === 'picker-qty-step') next = Math.min(Number(item.requestedQty), Math.round(next));
+        await updateOrder(ord.id, { items: [{ productId: item.productId, actualQty: next }], actor: 'Сборщик' });
+        playFeedback(12); render();
+      }
     } else if (action === 'picker-finish-order') {
       await updateOrder(el.dataset.id, { status: 'ready', actor: 'Сборщик' });
       playFeedback(50); toast('Заказ собран и передан на выдачу!'); render();
@@ -577,6 +607,19 @@ document.addEventListener('change', async (e) => {
   try {
     if (action === 'change-sort') { ui.sortBy = t.value; render(); }
     else if (action === 'change-supplier') { ui.filterSupplier = t.value; render(); }
+    else if (action === 'select-picker') { ui.selectedPickerId = t.value; localStorage.setItem('mp5_picker_id', t.value); ui.activePickerOrderId = null; render(); }
+    else if (action === 'select-courier') { ui.selectedCourierId = t.value; localStorage.setItem('mp5_courier_id', t.value); render(); }
+    else if (action === 'picker-substitute' && t.value) {
+      const st = getState();
+      const ord = st.orders.find((o) => o.id === t.dataset.order);
+      const orig = ord?.items.find((i) => i.productId === t.dataset.product);
+      const sub = st.products.find((p) => p.id === t.value);
+      if (orig && sub) {
+        const qty = sub.weighted ? (orig.weighted ? orig.requestedQty : (sub.minQty || 0.3)) : Math.max(1, Math.round(orig.requestedQty));
+        await updateOrder(ord.id, { addItem: { productId: sub.id, qty, substituteFor: orig.productId }, actor: 'Сборщик (замена)' });
+        toast(`Добавлена замена: ${sub.name}`); render();
+      }
+    }
     else if (action === 'toggle-use-bonuses') { ui.useBonuses = t.checked; render(); }
     else if (action === 'courier-status-select') {
       await updateCourierStatus(t.dataset.id, t.value);
@@ -645,6 +688,12 @@ document.addEventListener('submit', async (e) => {
       ui.submittingOrder = false;
       toast(`Заказ ${order.id} успешно оформлен!`);
       render();
+    } else if (action === 'add-saved-address') {
+      ui.profile.savedAddresses = [...(ui.profile.savedAddresses || []), {
+        id: `a_${Date.now()}`, label: data.label || 'Адрес', address: data.address,
+        apartment: data.apartment || '', entrance: data.entrance || '', floor: data.floor || ''
+      }];
+      saveJSON('mp5_profile', ui.profile); form.reset(); toast('Адрес сохранён'); render();
     } else if (action === 'save-address-modal') {
       ui.profile.address = data.address;
       ui.profile.apartment = data.apartment || '';
@@ -667,10 +716,14 @@ document.addEventListener('submit', async (e) => {
       else if (role === 'courier') navigate('/courier');
       else navigate('/admin');
     } else if (action === 'admin-update-order') {
+      let nextStatus = data.status;
+      const curOrd = getState().orders.find((o) => o.id === form.dataset.id);
+      if (data.courierId && nextStatus === 'ready') nextStatus = 'assigned_courier';
+      if (data.pickerId && nextStatus === 'new' && curOrd?.status === 'new') nextStatus = 'picking';
       await updateOrder(form.dataset.id, {
         pickerId: data.pickerId || null,
         courierId: data.courierId || null,
-        status: data.status,
+        status: nextStatus,
         overrideReason: data.overrideReason || '',
         actor: 'Администратор'
       });
@@ -726,12 +779,15 @@ document.addEventListener('submit', async (e) => {
       });
       toast('Настройки магазина сохранены'); render();
     } else if (action === 'courier-complete') {
-      await updateOrder(form.dataset.id, {
-        status: 'delivered',
-        paymentStatus: 'paid',
-        paidMethod: data.paidMethod,
-        actor: 'Курьер'
-      });
+      const ord = getState().orders.find((o) => o.id === form.dataset.id);
+      const sett = settlementInfo(ord || {});
+      const codeMatch = /Код выдачи:\s*(\d{4})/.exec(ord?.comment || '');
+      if (data.deliveryCode && codeMatch && data.deliveryCode.trim() !== codeMatch[1]) {
+        throw new Error('Неверный код получения. Попросите клиента назвать код из приложения.');
+      }
+      await updateOrder(form.dataset.id, sett.prepaid
+        ? { status: 'delivered', actor: 'Курьер' }
+        : { status: 'delivered', paymentStatus: 'paid', paidMethod: data.paidMethod, actor: 'Курьер' });
       if (ui.geoWatchId) { navigator.geolocation.clearWatch(ui.geoWatchId); ui.geoWatchId = null; ui.geoSharingOrderId = null; }
       toast('Доставка и оплата подтверждены!');
       render();

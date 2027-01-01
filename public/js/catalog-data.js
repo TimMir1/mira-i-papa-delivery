@@ -12,6 +12,7 @@ export const SEED_STORE = {
   etaMinutesMin: 25,
   etaMinutesMax: 35,
   workingHours: '08:00 – 23:00',
+  paymentMode: 'test', // 'test' = labelled test prepayment (no real money); set to 'off' until acquiring is connected
   overweightTolerancePct: 15,
   autoMarkdownDays: 3,
   autoMarkdownPct: 25,
@@ -217,7 +218,9 @@ export function enrichProduct(raw) {
     shelf: raw.shelf || seed.shelf || 'А-01',
     supplier: raw.supplier || seed.supplier || '',
     expiryDate: raw.expiryDate || seed.expiryDate || '',
-    weightLabel: raw.weightLabel || seed.weightLabel || (raw.weighted ? `от ${Math.round((raw.minQty || 0.5) * 1000)} г` : `1 ${raw.unit || 'шт'}`),
+    weightLabel: (raw.weighted ?? seed.weighted) ? 'от 300 г · шаг 100 г' : (raw.weightLabel || seed.weightLabel || `1 ${raw.unit || 'шт'}`),
+    step: (raw.weighted ?? seed.weighted) ? 0.1 : (raw.step || 1),
+    minQty: (raw.weighted ?? seed.weighted) ? 0.3 : (raw.minQty || 1),
     isNew: Boolean(raw.isNew ?? seed.isNew),
     image: resolveProductImage(raw)
   };
