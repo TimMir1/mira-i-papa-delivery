@@ -18,6 +18,9 @@ function saveJSON(key, val) {
   try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
 }
 
+const STAFF_PORTAL_SLUG = '/mp-ops-94';
+const STAFF_KEY_HASH = '3faf9eeb0ebe7f3132a7b1cce930e6e2a736eb9e1d2e8ecb36692fbba5cf644b';
+
 const ui = {
   route: getRoute(),
   customerTab: 'home', // home | catalog | favorites | cart | profile | tracking
@@ -83,9 +86,6 @@ const ui = {
   swUpdateReady: false,
   swWaiting: null
 };
-
-const STAFF_PORTAL_SLUG = '/mp-ops-94';
-const STAFF_KEY_HASH = '3faf9eeb0ebe7f3132a7b1cce930e6e2a736eb9e1d2e8ecb36692fbba5cf644b';
 
 async function sha256Hex(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -844,4 +844,5 @@ subscribe((ev) => {
   render();
 });
 
-initStoreEngine().then(() => render());
+render();
+initStoreEngine().then(() => render()).catch(() => render());
