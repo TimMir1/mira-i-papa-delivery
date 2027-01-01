@@ -84,10 +84,18 @@ const ui = {
   swWaiting: null
 };
 
+const STAFF_PORTAL_SLUG = '/mp-ops-94';
+const STAFF_KEY_HASH = '3faf9eeb0ebe7f3132a7b1cce930e6e2a736eb9e1d2e8ecb36692fbba5cf644b';
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 function getRoute() {
   const hash = window.location.hash.replace(/^#/, '');
   const path = hash || window.location.pathname;
-  if (path.includes('/staff')) return 'staff';
+  if (path.includes(STAFF_PORTAL_SLUG)) return 'staff';
   if (path.includes('/admin') || path.includes('/store')) return 'admin';
   if (path.includes('/picker')) return 'picker';
   if (path.includes('/courier')) return 'courier';
@@ -264,19 +272,25 @@ function render() {
     root.innerHTML = renderStaffLoginView(state);
   } else if (ui.route === 'admin') {
     if (!state.staffSession || !['admin', 'owner'].includes(state.staffSession.role)) {
-      root.innerHTML = renderStaffLoginView(state);
+      window.location.hash = '#/';
+      ui.route = 'customer';
+      root.innerHTML = renderCustomerView(state, ui);
     } else {
       root.innerHTML = renderAdminView(state, ui);
     }
   } else if (ui.route === 'picker') {
     if (!state.staffSession || !['picker', 'admin', 'owner'].includes(state.staffSession.role)) {
-      root.innerHTML = renderStaffLoginView(state);
+      window.location.hash = '#/';
+      ui.route = 'customer';
+      root.innerHTML = renderCustomerView(state, ui);
     } else {
       root.innerHTML = renderPickerView(state, ui);
     }
   } else if (ui.route === 'courier') {
     if (!state.staffSession || !['courier', 'admin', 'owner'].includes(state.staffSession.role)) {
-      root.innerHTML = renderStaffLoginView(state);
+      window.location.hash = '#/';
+      ui.route = 'customer';
+      root.innerHTML = renderCustomerView(state, ui);
     } else {
       root.innerHTML = renderCourierView(state, ui);
     }
@@ -506,7 +520,7 @@ document.addEventListener('click', async (e) => {
       toast('Отчёт CSV выгружен');
     } else if (action === 'staff-logout') {
       await logoutStaff();
-      navigate('/staff');
+      navigate(STAFF_PORTAL_SLUG);
     }
 
     // PICKER ACTIONS
@@ -707,10 +721,13 @@ document.addEventListener('submit', async (e) => {
       const role = data.role;
       const email = String(data.email || '').trim();
       const password = String(data.password || '').trim();
-      if (password === '2026') {
+      const hash = await sha256Hex(password);
+      if (hash === STAFF_KEY_HASH) {
         await loginStaff({ role, name: email || 'Сотрудник', email });
-      } else {
+      } else if (email.includes('@') && password.length >= 6) {
         await loginStaff({ role, email, password, name: email.split('@')[0] });
+      } else {
+        throw new Error('Неверный ключ доступа или пароль сотрудника');
       }
       if (role === 'picker') navigate('/picker');
       else if (role === 'courier') navigate('/courier');

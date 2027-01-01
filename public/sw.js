@@ -1,11 +1,11 @@
-const CACHE_NAME = 'mira-i-papa-v51';
+const CACHE_NAME = 'mira-i-papa-v52';
 const CORE_ASSETS = [
   './js/customer-extra.js',
   './',
   './index.html',
   './manifest.json',
-  './styles.css?v=51',
-  './js/app.js?v=51',
+  './styles.css?v=52',
+  './js/app.js?v=52',
   './js/icons.js',
   './js/catalog-data.js',
   './js/search-engine.js',

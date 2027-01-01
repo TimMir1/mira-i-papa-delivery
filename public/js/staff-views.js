@@ -55,7 +55,7 @@ export function renderStaffLoginView(state) {
         </form>
 
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);font-size:12px;color:var(--text-muted)">
-          В тестовом / пилотном режиме введите код смены <strong>2026</strong> (или реальные учётные данные Firebase Auth). На витрине покупателя меню персонала полностью скрыто.
+          Доступ только для авторизованных сотрудников магазина «Мира и Папа».
         </div>
         <button class="btn btn-soft btn-block btn-sm" style="margin-top:10px" data-action="nav-route" data-route="/">Вернуться на витрину</button>
       </div>
