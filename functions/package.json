@@ -1,0 +1,12 @@
+{
+  "name": "mira-i-papa-functions",
+  "description": "Server-side Cloud Functions for Mira i Papa Delivery (price, bonus, stock, role validation)",
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "dependencies": {
+    "firebase-admin": "^12.6.0",
+    "firebase-functions": "^6.0.0"
+  }
+}

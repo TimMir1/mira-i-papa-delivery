@@ -1,37 +1,44 @@
 rules_version = '2';
 
 // ===============================================================
-// Assumed Data Model — "Мира и папа" Grocery Delivery PWA (MVP Pilot)
+// Assumed Data Model — "Мира и Папа" Commercial V5 (RBAC + Auth)
 // ===============================================================
 //
-// IMPORTANT PILOT / PROTOTYPE NOTE:
-// Per explicit MVP pilot requirements, Firebase Authentication is not yet
-// enabled so customers, store admin, pickers, and self-registering couriers
-// can test immediately across devices. Before production launch, enable
-// Firebase Auth, enforce role-based access control (custom claims / RBAC),
-// and separate customer/staff PII (phone, address) into owner/role-scoped
-// collections.
+// Authentication & RBAC:
+//   Authority is derived EXCLUSIVELY from Firebase Auth Custom Claims:
+//   `request.auth.token.role` in ['customer', 'picker', 'courier', 'admin', 'owner']
+//   Assigned server-side via Cloud Functions (`setStaffRole`).
 //
 // Collection: meta
-// Document ID: "store" (only "store" is permitted)
+// Document ID: "store" (only "store" is permitted; no delete)
 // Fields:
-//   - name: string (required, 1..120 chars) - Store display name
-//   - subtitle: string (required, 0..240 chars) - Store tagline
-//   - phone: string (required, 0..40 chars) - Store contact phone
-//   - address: string (required, 0..240 chars) - Store address
-//   - freeDeliveryFrom: number (required, 0..1000000) - Free delivery threshold
-//   - deliveryFee: number (required, 0..100000) - Standard delivery fee
-//   - workingHours: string (required, 0..80 chars) - Store working hours
-//   - nextOrderSeq: int (required, 1..100000000) - Monotonic order sequence
+//   - name: string (required, 1..120 chars)
+//   - subtitle: string (required, 0..240 chars)
+//   - phone: string (required, 0..40 chars)
+//   - address: string (required, 0..240 chars)
+//   - freeDeliveryFrom: number (required, 0..1000000)
+//   - deliveryFee: number (required, 0..100000)
+//   - workingHours: string (required, 0..80 chars)
+//   - nextOrderSeq: int (required, 1..100000000)
+//   - slogan: string (optional, 0..160 chars)
+//   - serviceFee: number (optional, 0..100000)
+//   - etaMinutesMin: int (optional, 1..1440)
+//   - etaMinutesMax: int (optional, 1..1440)
+//   - overweightTolerancePct: number (optional, 0..100)
+//   - autoMarkdownDays: int (optional, 0..365)
+//   - autoMarkdownPct: number (optional, 0..100)
+//   - loyalty: map (optional, strict keys: enabled, testModePreview,
+//     cashbackPct, bonusRateRub, maxRedeemPct, favoriteProductDiscountPct,
+//     birthdayBonus, referralBonus)
 //
 // Collection: products
-// Document ID: {productId} (matches field `id`)
+// Document ID: {productId} (matches immutable field `id`)
 // Fields:
 //   - id: string (required, immutable, 1..64 chars, == productId)
 //   - name: string (required, 1..160 chars)
 //   - category: string (required, 1..80 chars)
 //   - price: number (required, > 0 && <= 1000000)
-//   - oldPrice: number | null (optional/nullable, > 0 && <= 1000000 if number)
+//   - oldPrice: number | null (optional, > 0 && <= 1000000 if number)
 //   - unit: string (required, 1..20 chars)
 //   - weighted: bool (required)
 //   - step: number (required, > 0 && <= 1000)
@@ -40,19 +47,75 @@ rules_version = '2';
 //   - hit: bool (required)
 //   - emoji: string (required, 0..16 chars)
 //   - accent: string (required, 0..32 chars)
-//   - image: string (required, empty, http(s) URL <= 1000 chars, or base64 data:image/(jpeg|png|webp) <= 180000 chars)
+//   - image: string (required, empty, relative ./assets/... <= 300 chars,
+//     https:// URL <= 1000 chars, or data:image/(jpeg|png|webp);base64,... <= 180000 chars)
 //   - description: string (required, 0..500 chars)
+//   - sku: string (optional, 0..64 chars)
+//   - barcode: string (optional, 0..64 chars)
+//   - costPrice: number | null (optional, 0..1000000)
+//   - stock: number (optional, 0..1000000)
+//   - reserved: number (optional, 0..1000000)
+//   - minStock: number (optional, 0..1000000)
+//   - shelf: string (optional, 0..40 chars)
+//   - supplier: string (optional, 0..120 chars)
+//   - expiryDate: string (optional, 0..40 chars)
+//   - subcategory: string (optional, 0..80 chars)
+//   - weightLabel: string (optional, 0..60 chars)
+//   - isNew: bool (optional)
+//
+// Collection: categories
+// Document ID: {catId} (matches immutable field `id`)
+// Fields:
+//   - id: string (required, immutable, 1..64 chars, == catId)
+//   - name: string (required, 1..100 chars)
+//   - sortOrder: int (required, 0..10000)
+//   - active: bool (required)
+//   - legacyNames: list (optional, <= 20 items)
+//   - subcategories: list (optional, <= 50 items)
+//   - color: string (optional, 0..32 chars)
+//   - image: string (optional, valid product image)
+//
+// Collection: banners
+// Document ID: {bannerId} (matches immutable field `id`)
+// Fields:
+//   - id: string (required, immutable, 1..64 chars, == bannerId)
+//   - title: string (required, 1..160 chars)
+//   - sortOrder: int (required, 0..10000)
+//   - active: bool (required)
+//   - subtitle: string (optional, 0..300 chars)
+//   - cta: string (optional, 0..60 chars)
+//   - actionType: string (optional, in ['catalog', 'filter', 'category', 'product', 'promo'])
+//   - actionTarget: string (optional, 0..120 chars)
+//   - bgGradient: string (optional, 0..200 chars)
+//   - textColor: string (optional, 0..32 chars)
+//   - badge: string (optional, 0..60 chars)
+//   - image: string (optional, valid product image)
+//
+// Collection: promocodes
+// Document ID: {codeId} (matches immutable field `id`)
+// Fields:
+//   - id: string (required, immutable, 1..64 chars, == codeId)
+//   - code: string (required, 1..40 chars)
+//   - type: string (required, in ['fixed', 'percent'])
+//   - value: number (required, > 0; <= 100000 for fixed, <= 100 for percent)
+//   - minOrder: number (required, 0..1000000)
+//   - active: bool (required)
+//   - description: string (optional, 0..300 chars)
+//   - usesCount: int (optional, 0..10000000)
+//   - maxUses: int (optional, 1..10000000)
 //
 // Collection: pickers
-// Document ID: {pickerId} (matches field `id`)
+// Document ID: {pickerId} (matches immutable field `id`)
 // Fields:
 //   - id: string (required, immutable, 1..64 chars, == pickerId)
 //   - name: string (required, 1..120 chars)
 //   - phone: string (required, 0..40 chars)
 //   - active: bool (required)
+//   - onShift: bool (optional)
+//   - completedCount: int (optional, 0..1000000)
 //
 // Collection: couriers
-// Document ID: {courierId} (matches field `id`)
+// Document ID: {courierId} (matches immutable field `id`)
 // Fields:
 //   - id: string (required, immutable, 1..64 chars, == courierId)
 //   - name: string (required, 1..120 chars)
@@ -62,38 +125,83 @@ rules_version = '2';
 //   - completedCount: int (required, 0..1000000)
 //   - totalCollected: number (required, 0..1000000000)
 //   - selfRegistered: bool (required)
+//   - onShift: bool (optional)
 //
 // Collection: orders
-// Document ID: {orderId} (matches field `id`)
+// Document ID: {orderId} (matches immutable field `id`)
 // Fields:
 //   - id: string (required, immutable, 1..64 chars, == orderId)
-//   - status: string (required, in ['new', 'picking', 'ready', 'assigned_courier', 'delivering', 'delivered', 'cancelled'])
+//   - customerUid: string (required, immutable, 1..128 chars)
+//   - status: string (required, in ['new', 'confirmed', 'picking', 'ready', 'assigned_courier', 'delivering', 'delivered', 'cancelled'])
 //   - createdAt: timestamp | ISO-8601 string (required, immutable)
 //   - updatedAt: timestamp | ISO-8601 string (required)
 //   - customerName: string (required, 1..120 chars)
 //   - customerPhone: string (required, 0..40 chars)
 //   - address: string (required, 1..300 chars)
-//   - apartment: string (required, 0..40 chars)
-//   - entrance: string (required, 0..40 chars)
-//   - floor: string (required, 0..40 chars)
-//   - comment: string (required, 0..500 chars)
-//   - replacementPolicy: string (required, in ['call', 'remove', 'replace'])
+//   - apartment, entrance, floor: string (optional, 0..40 chars)
+//   - comment: string (optional, 0..500 chars)
+//   - replacementPolicy: string (optional, in ['call', 'remove', 'replace'])
 //   - paymentMethod: string (required, in ['card_courier', 'cash', 'transfer', 'online'])
 //   - paymentStatus: string (required, in ['pending', 'paid'])
-//   - paidMethod: string | null (required, null or in ['card_courier', 'cash', 'transfer', 'online'])
-//   - paidAt: timestamp | ISO-8601 string | null (required)
-//   - paidAmount: number (required, 0..10000000)
+//   - paidMethod: string | null (optional, null or valid paymentMethod)
+//   - paidAt: timestamp | ISO-8601 string | null (optional)
+//   - paidAmount: number (optional, 0..10000000)
 //   - items: list (required, 1..200 items)
 //   - subtotal: number (required, 0..10000000)
 //   - deliveryFee: number (required, 0..100000)
+//   - serviceFee: number (optional, 0..100000)
+//   - promoDiscount: number (optional, 0..10000000)
+//   - bonusUsed: number (optional, 0..10000000)
 //   - estimatedTotal: number (required, 0..10000000)
 //   - finalTotal: number (required, 0..10000000)
-//   - pickerId: string | null (required, null or 1..64 chars)
-//   - pickerName: string | null (required, null or 1..120 chars)
-//   - courierId: string | null (required, null or 1..64 chars)
-//   - courierName: string | null (required, null or 1..120 chars)
-//   - courierPhone: string | null (required, null or 0..40 chars)
+//   - pickerId: string | null (optional, null or 1..128 chars)
+//   - pickerName: string | null (optional, null or 1..120 chars)
+//   - courierId: string | null (optional, null or 1..128 chars)
+//   - courierName: string | null (optional, null or 1..120 chars)
+//   - courierPhone: string | null (optional, null or 0..40 chars)
+//   - deliveryCode: string (optional, 0..16 chars)
 //   - history: list (required, 1..100 entries)
+//
+// Collection: audit_logs (Append-only immutable audit trail)
+// Document ID: {logId}
+// Fields:
+//   - id: string (optional, 1..64 chars)
+//   - at: timestamp | ISO-8601 string (required)
+//   - action: string (required, 1..160 chars)
+//   - actor: string (optional, 0..120 chars)
+//   - actorUid: string (optional, 1..128 chars, == request.auth.uid if present)
+//   - role: string (optional, 0..40 chars)
+//   - target: string (optional, 0..200 chars)
+//   - targetUid: string (optional, 0..128 chars)
+//   - details: string (optional, 0..1000 chars)
+//
+// Collection: stock_movements (Append-only immutable warehouse log)
+// Document ID: {movId}
+// Fields:
+//   - id: string (optional, 1..64 chars)
+//   - at: timestamp | ISO-8601 string (required)
+//   - productId: string (required, 1..64 chars)
+//   - productName: string (optional, 0..160 chars)
+//   - type: string (required, in ['receive', 'stocktake', 'writeoff', 'return', 'transfer', 'reserve', 'release', 'sale'])
+//   - qtyDelta: number (required, -1000000..1000000)
+//   - reason: string (optional, 0..300 chars)
+//   - batch: string (optional, 0..64 chars)
+//   - supplier: string (optional, 0..120 chars)
+//   - actor: string (optional, 0..120 chars)
+//   - actorUid: string (optional, 1..128 chars, == request.auth.uid if present)
+//
+// Collection: loyalty_ledger (Append-only immutable loyalty journal)
+// Document ID: {entryId}
+// Fields:
+//   - id: string (optional, 1..64 chars)
+//   - at: timestamp | ISO-8601 string (required)
+//   - customerUid: string (required, 1..128 chars)
+//   - orderId: string (optional, 0..64 chars)
+//   - customerPhone: string (optional, 0..40 chars)
+//   - type: string (required, in ['accrual', 'redeem', 'adjustment', 'birthday', 'referral', 'reversal'])
+//   - amount: number (required, -100000..100000)
+//   - note: string (optional, 0..300 chars)
+//   - actorUid: string (optional, 1..128 chars, == request.auth.uid if present)
 //
 // ===============================================================
 
@@ -101,12 +209,52 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ===============================================================
-    // Helper Functions
-    // (Add Auth/RBAC helpers such as isAuthenticated/isOwner when
-    // Firebase Auth is enabled post-pilot.)
+    // Auth & RBAC Helper Functions (Custom Claims Only)
     // ===============================================================
 
-    // Schema & Field Helpers
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRole(role) {
+      return isAuthenticated() &&
+        request.auth.token.role is string &&
+        request.auth.token.role in ['customer', 'picker', 'courier', 'admin', 'owner'] &&
+        request.auth.token.role == role;
+    }
+
+    function isOwner() {
+      return hasRole('owner');
+    }
+
+    function isAdminOrOwner() {
+      return isAuthenticated() &&
+        request.auth.token.role is string &&
+        request.auth.token.role in ['admin', 'owner'];
+    }
+
+    function isPicker() {
+      return hasRole('picker');
+    }
+
+    function isCourier() {
+      return hasRole('courier');
+    }
+
+    function isStaff() {
+      return isAuthenticated() &&
+        request.auth.token.role is string &&
+        request.auth.token.role in ['picker', 'courier', 'admin', 'owner'];
+    }
+
+    function isSelf(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // ===============================================================
+    // Schema, Type & Constraint Helper Functions
+    // ===============================================================
+
     function hasRequiredFields(fields) {
       return request.resource.data.keys().hasAll(fields);
     }
@@ -119,27 +267,53 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
-    // Type & Constraint Helpers
     function isStringInRange(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
-    function isNullableStringInRange(val, minLen, maxLen) {
-      return val == null || isStringInRange(val, minLen, maxLen);
+    function isOptionalStringInRange(data, field, minLen, maxLen) {
+      return !(field in data) || isStringInRange(data[field], minLen, maxLen);
+    }
+
+    function isOptionalNullableStringInRange(data, field, minLen, maxLen) {
+      return !(field in data) || data[field] == null || isStringInRange(data[field], minLen, maxLen);
     }
 
     function isNumberInRange(val, minVal, maxVal) {
       return val is number && val >= minVal && val <= maxVal;
     }
 
+    function isOptionalNumberInRange(data, field, minVal, maxVal) {
+      return !(field in data) || isNumberInRange(data[field], minVal, maxVal);
+    }
+
+    function isOptionalNullableNumberInRange(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || isNumberInRange(data[field], minVal, maxVal);
+    }
+
     function isIntInRange(val, minVal, maxVal) {
       return val is int && val >= minVal && val <= maxVal;
     }
 
-    function isValidUrl(url) {
+    function isOptionalIntInRange(data, field, minVal, maxVal) {
+      return !(field in data) || isIntInRange(data[field], minVal, maxVal);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidHttpsUrl(url) {
       return url is string &&
         url.size() <= 1000 &&
-        (url.matches("^https://.*") || url.matches("^http://.*"));
+        url.matches("^https://.*");
+    }
+
+    function isValidRelativeAssetPath(url) {
+      return url is string &&
+        url.size() <= 300 &&
+        url.matches("^\\./assets/[A-Za-z0-9_./-]+$") &&
+        !url.matches(".*\\.\\..*");
     }
 
     function isValidImageDataUrl(url) {
@@ -148,10 +322,11 @@ service cloud.firestore {
         url.matches("^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$");
     }
 
-    function isValidOptionalImageUrl(url) {
+    function isValidProductImage(url) {
       return url is string && (
         url.size() == 0 ||
-        isValidUrl(url) ||
+        isValidRelativeAssetPath(url) ||
+        isValidHttpsUrl(url) ||
         isValidImageDataUrl(url)
       );
     }
@@ -160,7 +335,7 @@ service cloud.firestore {
       return dateStr is string &&
         dateStr.size() >= 10 &&
         dateStr.size() <= 40 &&
-        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}.*Z?)?$");
     }
 
     function isValidTimestampOrDateString(val) {
@@ -171,17 +346,40 @@ service cloud.firestore {
       return listVal is list && listVal.size() >= minSize && listVal.size() <= maxSize;
     }
 
+    function isValidLoyaltyConfig(cfg) {
+      let allowedKeys = [
+        'enabled', 'testModePreview', 'cashbackPct', 'bonusRateRub',
+        'maxRedeemPct', 'favoriteProductDiscountPct', 'birthdayBonus', 'referralBonus'
+      ];
+      return cfg is map &&
+        cfg.keys().hasOnly(allowedKeys) &&
+        isOptionalBool(cfg, 'enabled') &&
+        isOptionalBool(cfg, 'testModePreview') &&
+        isOptionalNumberInRange(cfg, 'cashbackPct', 0, 50) &&
+        isOptionalNumberInRange(cfg, 'bonusRateRub', 0, 100) &&
+        isOptionalNumberInRange(cfg, 'maxRedeemPct', 0, 100) &&
+        isOptionalNumberInRange(cfg, 'favoriteProductDiscountPct', 0, 50) &&
+        isOptionalNumberInRange(cfg, 'birthdayBonus', 0, 100000) &&
+        isOptionalNumberInRange(cfg, 'referralBonus', 0, 100000);
+    }
+
     // ===============================================================
     // Domain Validators (Used in BOTH create and update)
     // ===============================================================
 
     function isValidStoreMeta(data) {
-      let fields = [
+      let requiredFields = [
         'name', 'subtitle', 'phone', 'address',
         'freeDeliveryFrom', 'deliveryFee', 'workingHours', 'nextOrderSeq'
       ];
-      return hasOnlyAllowedFields(fields) &&
-        hasRequiredFields(fields) &&
+      let allowedFields = [
+        'name', 'subtitle', 'phone', 'address',
+        'freeDeliveryFrom', 'deliveryFee', 'workingHours', 'nextOrderSeq',
+        'slogan', 'serviceFee', 'etaMinutesMin', 'etaMinutesMax',
+        'overweightTolerancePct', 'autoMarkdownDays', 'autoMarkdownPct', 'loyalty'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
         isStringInRange(data.name, 1, 120) &&
         isStringInRange(data.subtitle, 0, 240) &&
         isStringInRange(data.phone, 0, 40) &&
@@ -189,7 +387,15 @@ service cloud.firestore {
         isNumberInRange(data.freeDeliveryFrom, 0, 1000000) &&
         isNumberInRange(data.deliveryFee, 0, 100000) &&
         isStringInRange(data.workingHours, 0, 80) &&
-        isIntInRange(data.nextOrderSeq, 1, 100000000);
+        isIntInRange(data.nextOrderSeq, 1, 100000000) &&
+        isOptionalStringInRange(data, 'slogan', 0, 160) &&
+        isOptionalNumberInRange(data, 'serviceFee', 0, 100000) &&
+        isOptionalIntInRange(data, 'etaMinutesMin', 1, 1440) &&
+        isOptionalIntInRange(data, 'etaMinutesMax', 1, 1440) &&
+        isOptionalNumberInRange(data, 'overweightTolerancePct', 0, 100) &&
+        isOptionalIntInRange(data, 'autoMarkdownDays', 0, 365) &&
+        isOptionalNumberInRange(data, 'autoMarkdownPct', 0, 100) &&
+        (!('loyalty' in data) || isValidLoyaltyConfig(data.loyalty));
     }
 
     function isValidProduct(data, productId) {
@@ -201,7 +407,9 @@ service cloud.firestore {
       let allowedFields = [
         'id', 'name', 'category', 'price', 'oldPrice', 'unit', 'weighted',
         'step', 'minQty', 'inStock', 'hit', 'emoji', 'accent',
-        'image', 'description'
+        'image', 'description',
+        'sku', 'barcode', 'costPrice', 'stock', 'reserved', 'minStock',
+        'shelf', 'supplier', 'expiryDate', 'subcategory', 'weightLabel', 'isNew'
       ];
       return hasOnlyAllowedFields(allowedFields) &&
         hasRequiredFields(requiredFields) &&
@@ -219,28 +427,110 @@ service cloud.firestore {
         data.hit is bool &&
         isStringInRange(data.emoji, 0, 16) &&
         isStringInRange(data.accent, 0, 32) &&
-        isValidOptionalImageUrl(data.image) &&
-        isStringInRange(data.description, 0, 500);
+        isValidProductImage(data.image) &&
+        isStringInRange(data.description, 0, 500) &&
+        isOptionalStringInRange(data, 'sku', 0, 64) &&
+        isOptionalStringInRange(data, 'barcode', 0, 64) &&
+        isOptionalNullableNumberInRange(data, 'costPrice', 0, 1000000) &&
+        isOptionalNumberInRange(data, 'stock', 0, 1000000) &&
+        isOptionalNumberInRange(data, 'reserved', 0, 1000000) &&
+        isOptionalNumberInRange(data, 'minStock', 0, 1000000) &&
+        isOptionalStringInRange(data, 'shelf', 0, 40) &&
+        isOptionalStringInRange(data, 'supplier', 0, 120) &&
+        (!('expiryDate' in data) || data.expiryDate == '' || isValidDateString(data.expiryDate)) &&
+        isOptionalStringInRange(data, 'subcategory', 0, 80) &&
+        isOptionalStringInRange(data, 'weightLabel', 0, 60) &&
+        isOptionalBool(data, 'isNew');
+    }
+
+    function isValidCategory(data, catId) {
+      let requiredFields = ['id', 'name', 'sortOrder', 'active'];
+      let allowedFields = [
+        'id', 'name', 'legacyNames', 'subcategories',
+        'color', 'image', 'sortOrder', 'active'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
+        isStringInRange(data.id, 1, 64) &&
+        data.id == catId &&
+        isStringInRange(data.name, 1, 100) &&
+        isIntInRange(data.sortOrder, 0, 10000) &&
+        data.active is bool &&
+        (!('legacyNames' in data) || isValidList(data.legacyNames, 0, 20)) &&
+        (!('subcategories' in data) || isValidList(data.subcategories, 0, 50)) &&
+        isOptionalStringInRange(data, 'color', 0, 32) &&
+        (!('image' in data) || isValidProductImage(data.image));
+    }
+
+    function isValidBanner(data, bannerId) {
+      let requiredFields = ['id', 'title', 'sortOrder', 'active'];
+      let allowedFields = [
+        'id', 'title', 'subtitle', 'cta', 'actionType', 'actionTarget',
+        'bgGradient', 'textColor', 'badge', 'image', 'sortOrder', 'active'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
+        isStringInRange(data.id, 1, 64) &&
+        data.id == bannerId &&
+        isStringInRange(data.title, 1, 160) &&
+        isIntInRange(data.sortOrder, 0, 10000) &&
+        data.active is bool &&
+        isOptionalStringInRange(data, 'subtitle', 0, 300) &&
+        isOptionalStringInRange(data, 'cta', 0, 60) &&
+        (!('actionType' in data) || data.actionType in ['catalog', 'filter', 'category', 'product', 'promo']) &&
+        isOptionalStringInRange(data, 'actionTarget', 0, 120) &&
+        isOptionalStringInRange(data, 'bgGradient', 0, 200) &&
+        isOptionalStringInRange(data, 'textColor', 0, 32) &&
+        isOptionalStringInRange(data, 'badge', 0, 60) &&
+        (!('image' in data) || isValidProductImage(data.image));
+    }
+
+    function isValidPromoCode(data, codeId) {
+      let requiredFields = ['id', 'code', 'type', 'value', 'minOrder', 'active'];
+      let allowedFields = [
+        'id', 'code', 'type', 'value', 'minOrder', 'active',
+        'description', 'usesCount', 'maxUses'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
+        isStringInRange(data.id, 1, 64) &&
+        data.id == codeId &&
+        isStringInRange(data.code, 1, 40) &&
+        data.type in ['fixed', 'percent'] &&
+        data.value is number && data.value > 0 &&
+        (data.type == 'fixed' ? data.value <= 100000 : data.value <= 100) &&
+        isNumberInRange(data.minOrder, 0, 1000000) &&
+        data.active is bool &&
+        isOptionalStringInRange(data, 'description', 0, 300) &&
+        isOptionalIntInRange(data, 'usesCount', 0, 10000000) &&
+        isOptionalIntInRange(data, 'maxUses', 1, 10000000);
     }
 
     function isValidPicker(data, pickerId) {
-      let fields = ['id', 'name', 'phone', 'active'];
-      return hasOnlyAllowedFields(fields) &&
-        hasRequiredFields(fields) &&
+      let requiredFields = ['id', 'name', 'phone', 'active'];
+      let allowedFields = ['id', 'name', 'phone', 'active', 'onShift', 'completedCount'];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
         isStringInRange(data.id, 1, 64) &&
         data.id == pickerId &&
         isStringInRange(data.name, 1, 120) &&
         isStringInRange(data.phone, 0, 40) &&
-        data.active is bool;
+        data.active is bool &&
+        isOptionalBool(data, 'onShift') &&
+        isOptionalIntInRange(data, 'completedCount', 0, 1000000);
     }
 
     function isValidCourier(data, courierId) {
-      let fields = [
+      let requiredFields = [
         'id', 'name', 'phone', 'transport', 'status',
         'completedCount', 'totalCollected', 'selfRegistered'
       ];
-      return hasOnlyAllowedFields(fields) &&
-        hasRequiredFields(fields) &&
+      let allowedFields = [
+        'id', 'name', 'phone', 'transport', 'status',
+        'completedCount', 'totalCollected', 'selfRegistered', 'onShift'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
         isStringInRange(data.id, 1, 64) &&
         data.id == courierId &&
         isStringInRange(data.name, 1, 120) &&
@@ -249,105 +539,301 @@ service cloud.firestore {
         data.status in ['available', 'busy', 'offline'] &&
         isIntInRange(data.completedCount, 0, 1000000) &&
         isNumberInRange(data.totalCollected, 0, 1000000000) &&
-        data.selfRegistered is bool;
+        data.selfRegistered is bool &&
+        isOptionalBool(data, 'onShift');
     }
 
     function isValidOrder(data, orderId) {
-      let fields = [
-        'id', 'status', 'createdAt', 'updatedAt',
+      let requiredFields = [
+        'id', 'customerUid', 'status', 'createdAt', 'updatedAt',
+        'customerName', 'customerPhone', 'address',
+        'paymentMethod', 'paymentStatus',
+        'items', 'subtotal', 'deliveryFee', 'estimatedTotal', 'finalTotal',
+        'history'
+      ];
+      let allowedFields = [
+        'id', 'customerUid', 'status', 'createdAt', 'updatedAt',
         'customerName', 'customerPhone', 'address', 'apartment',
         'entrance', 'floor', 'comment', 'replacementPolicy',
         'paymentMethod', 'paymentStatus', 'paidMethod', 'paidAt', 'paidAmount',
-        'items', 'subtotal', 'deliveryFee', 'estimatedTotal', 'finalTotal',
+        'items', 'subtotal', 'deliveryFee', 'serviceFee', 'promoDiscount',
+        'bonusUsed', 'estimatedTotal', 'finalTotal',
         'pickerId', 'pickerName', 'courierId', 'courierName', 'courierPhone',
-        'history'
+        'deliveryCode', 'history'
       ];
       let validStatuses = [
-        'new', 'picking', 'ready', 'assigned_courier',
-        'delivering', 'delivered', 'cancelled'
+        'new', 'confirmed', 'picking', 'ready',
+        'assigned_courier', 'delivering', 'delivered', 'cancelled'
       ];
       let validPaymentMethods = ['card_courier', 'cash', 'transfer', 'online'];
 
-      return hasOnlyAllowedFields(fields) &&
-        hasRequiredFields(fields) &&
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
         isStringInRange(data.id, 1, 64) &&
         data.id == orderId &&
+        isStringInRange(data.customerUid, 1, 128) &&
         data.status in validStatuses &&
         isValidTimestampOrDateString(data.createdAt) &&
         isValidTimestampOrDateString(data.updatedAt) &&
         isStringInRange(data.customerName, 1, 120) &&
         isStringInRange(data.customerPhone, 0, 40) &&
         isStringInRange(data.address, 1, 300) &&
-        isStringInRange(data.apartment, 0, 40) &&
-        isStringInRange(data.entrance, 0, 40) &&
-        isStringInRange(data.floor, 0, 40) &&
-        isStringInRange(data.comment, 0, 500) &&
-        data.replacementPolicy in ['call', 'remove', 'replace'] &&
+        isOptionalStringInRange(data, 'apartment', 0, 40) &&
+        isOptionalStringInRange(data, 'entrance', 0, 40) &&
+        isOptionalStringInRange(data, 'floor', 0, 40) &&
+        isOptionalStringInRange(data, 'comment', 0, 500) &&
+        (!('replacementPolicy' in data) || data.replacementPolicy in ['call', 'remove', 'replace']) &&
         data.paymentMethod in validPaymentMethods &&
         data.paymentStatus in ['pending', 'paid'] &&
-        (data.paidMethod == null || data.paidMethod in validPaymentMethods) &&
-        (data.paidAt == null || isValidTimestampOrDateString(data.paidAt)) &&
-        isNumberInRange(data.paidAmount, 0, 10000000) &&
+        (!('paidMethod' in data) || data.paidMethod == null || data.paidMethod in validPaymentMethods) &&
+        (!('paidAt' in data) || data.paidAt == null || isValidTimestampOrDateString(data.paidAt)) &&
+        isOptionalNumberInRange(data, 'paidAmount', 0, 10000000) &&
         isValidList(data.items, 1, 200) &&
         isNumberInRange(data.subtotal, 0, 10000000) &&
         isNumberInRange(data.deliveryFee, 0, 100000) &&
+        isOptionalNumberInRange(data, 'serviceFee', 0, 100000) &&
+        isOptionalNumberInRange(data, 'promoDiscount', 0, 10000000) &&
+        isOptionalNumberInRange(data, 'bonusUsed', 0, 10000000) &&
         isNumberInRange(data.estimatedTotal, 0, 10000000) &&
         isNumberInRange(data.finalTotal, 0, 10000000) &&
-        isNullableStringInRange(data.pickerId, 1, 64) &&
-        isNullableStringInRange(data.pickerName, 1, 120) &&
-        isNullableStringInRange(data.courierId, 1, 64) &&
-        isNullableStringInRange(data.courierName, 1, 120) &&
-        isNullableStringInRange(data.courierPhone, 0, 40) &&
+        isOptionalNullableStringInRange(data, 'pickerId', 1, 128) &&
+        isOptionalNullableStringInRange(data, 'pickerName', 1, 120) &&
+        isOptionalNullableStringInRange(data, 'courierId', 1, 128) &&
+        isOptionalNullableStringInRange(data, 'courierName', 1, 120) &&
+        isOptionalNullableStringInRange(data, 'courierPhone', 0, 40) &&
+        isOptionalStringInRange(data, 'deliveryCode', 0, 16) &&
         isValidList(data.history, 1, 100);
     }
 
+    // Picker workflow guard: can claim new/confirmed -> picking, and update items / finish picking -> ready
+    function isValidPickerOrderUpdate() {
+      let prev = resource.data.status;
+      let next = request.resource.data.status;
+      let validTransition =
+        (prev in ['new', 'confirmed'] && next == 'picking') ||
+        (prev == 'picking' && next in ['picking', 'ready']);
+      let allowedChangedKeys = [
+        'items', 'status', 'subtotal', 'deliveryFee', 'finalTotal',
+        'pickerId', 'pickerName', 'updatedAt', 'history'
+      ];
+      let pickerSelfCheck =
+        !('pickerId' in request.resource.data) ||
+        request.resource.data.pickerId == null ||
+        request.resource.data.pickerId == request.auth.uid;
+
+      return validTransition &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowedChangedKeys) &&
+        pickerSelfCheck;
+    }
+
+    // Courier workflow guard: assigned_courier -> delivering -> delivered & payment confirmation
+    function isValidCourierOrderUpdate() {
+      let prev = resource.data.status;
+      let next = request.resource.data.status;
+      let validTransition =
+        (prev == 'assigned_courier' && next in ['assigned_courier', 'delivering']) ||
+        (prev == 'delivering' && next in ['delivering', 'delivered']);
+      let allowedChangedKeys = [
+        'status', 'paymentStatus', 'paidMethod', 'paidAt', 'paidAmount',
+        'updatedAt', 'history'
+      ];
+
+      return resource.data.courierId == request.auth.uid &&
+        validTransition &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowedChangedKeys);
+    }
+
+    function isValidAuditLog(data, logId) {
+      let requiredFields = ['at', 'action'];
+      let allowedFields = [
+        'id', 'at', 'action', 'actor', 'actorUid',
+        'role', 'target', 'targetUid', 'details'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
+        (!('id' in data) || (isStringInRange(data.id, 1, 64) && data.id == logId)) &&
+        isValidTimestampOrDateString(data.at) &&
+        isStringInRange(data.action, 1, 160) &&
+        isOptionalStringInRange(data, 'actor', 0, 120) &&
+        (!('actorUid' in data) || data.actorUid == request.auth.uid) &&
+        isOptionalStringInRange(data, 'role', 0, 40) &&
+        isOptionalStringInRange(data, 'target', 0, 200) &&
+        isOptionalStringInRange(data, 'targetUid', 0, 128) &&
+        isOptionalStringInRange(data, 'details', 0, 1000);
+    }
+
+    function isValidStockMovement(data, movId) {
+      let requiredFields = ['at', 'productId', 'type', 'qtyDelta'];
+      let allowedFields = [
+        'id', 'at', 'productId', 'productName', 'type',
+        'qtyDelta', 'reason', 'batch', 'supplier', 'actor', 'actorUid'
+      ];
+      let validTypes = [
+        'receive', 'stocktake', 'writeoff', 'return',
+        'transfer', 'reserve', 'release', 'sale'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
+        (!('id' in data) || (isStringInRange(data.id, 1, 64) && data.id == movId)) &&
+        isValidTimestampOrDateString(data.at) &&
+        isStringInRange(data.productId, 1, 64) &&
+        isOptionalStringInRange(data, 'productName', 0, 160) &&
+        data.type in validTypes &&
+        isNumberInRange(data.qtyDelta, -1000000, 1000000) &&
+        isOptionalStringInRange(data, 'reason', 0, 300) &&
+        isOptionalStringInRange(data, 'batch', 0, 64) &&
+        isOptionalStringInRange(data, 'supplier', 0, 120) &&
+        isOptionalStringInRange(data, 'actor', 0, 120) &&
+        (!('actorUid' in data) || data.actorUid == request.auth.uid);
+    }
+
+    function isValidLoyaltyEntry(data, entryId) {
+      let requiredFields = ['at', 'customerUid', 'type', 'amount'];
+      let allowedFields = [
+        'id', 'at', 'customerUid', 'orderId', 'customerPhone',
+        'type', 'amount', 'note', 'actorUid'
+      ];
+      let validTypes = ['accrual', 'redeem', 'adjustment', 'birthday', 'referral', 'reversal'];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
+        (!('id' in data) || (isStringInRange(data.id, 1, 64) && data.id == entryId)) &&
+        isValidTimestampOrDateString(data.at) &&
+        isStringInRange(data.customerUid, 1, 128) &&
+        isOptionalStringInRange(data, 'orderId', 0, 64) &&
+        isOptionalStringInRange(data, 'customerPhone', 0, 40) &&
+        data.type in validTypes &&
+        isNumberInRange(data.amount, -100000, 100000) &&
+        isOptionalStringInRange(data, 'note', 0, 300) &&
+        (!('actorUid' in data) || data.actorUid == request.auth.uid);
+    }
+
     // ===============================================================
-    // Collection Rules (MVP Pilot — Unauthenticated with Strict Schema)
+    // Collection Rules
     // ===============================================================
 
-    // 1. Store metadata (only meta/store document allowed)
+    // 1. Store metadata (public read for storefront; admin/owner write; no delete)
     match /meta/{docId} {
       allow read: if docId == 'store';
-      allow create: if docId == 'store' && isValidStoreMeta(request.resource.data);
-      allow update: if docId == 'store' && isValidStoreMeta(request.resource.data);
+      allow create: if docId == 'store' && isAdminOrOwner() && isValidStoreMeta(request.resource.data);
+      allow update: if docId == 'store' && isAdminOrOwner() && isValidStoreMeta(request.resource.data);
       allow delete: if false;
     }
 
-    // 2. Grocery product catalog
+    // 2. Grocery product catalog (public read; admin/owner write)
     match /products/{productId} {
       allow read: if true;
-      allow create: if isValidProduct(request.resource.data, productId);
-      allow update: if isValidProduct(request.resource.data, productId) &&
+      allow create: if isAdminOrOwner() && isValidProduct(request.resource.data, productId);
+      allow update: if isAdminOrOwner() &&
+        isValidProduct(request.resource.data, productId) &&
         areImmutableFieldsUnchanged(['id']);
-      allow delete: if true;
+      allow delete: if isAdminOrOwner();
     }
 
-    // 3. Store pickers
+    // 3. Storefront categories (public read; admin/owner write)
+    match /categories/{catId} {
+      allow read: if true;
+      allow create: if isAdminOrOwner() && isValidCategory(request.resource.data, catId);
+      allow update: if isAdminOrOwner() &&
+        isValidCategory(request.resource.data, catId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if isAdminOrOwner();
+    }
+
+    // 4. Storefront banners (public read; admin/owner write)
+    match /banners/{bannerId} {
+      allow read: if true;
+      allow create: if isAdminOrOwner() && isValidBanner(request.resource.data, bannerId);
+      allow update: if isAdminOrOwner() &&
+        isValidBanner(request.resource.data, bannerId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if isAdminOrOwner();
+    }
+
+    // 5. Promo codes (public read for active codes, admin/owner read all; admin/owner write)
+    match /promocodes/{codeId} {
+      allow read: if isAdminOrOwner() || resource.data.active == true;
+      allow create: if isAdminOrOwner() && isValidPromoCode(request.resource.data, codeId);
+      allow update: if isAdminOrOwner() &&
+        isValidPromoCode(request.resource.data, codeId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if isAdminOrOwner();
+    }
+
+    // 6. Store pickers (admin/owner full access; pickers can read their own profile)
     match /pickers/{pickerId} {
-      allow read: if true;
-      allow create: if isValidPicker(request.resource.data, pickerId);
-      allow update: if isValidPicker(request.resource.data, pickerId) &&
+      allow read: if isAdminOrOwner() || (isPicker() && isSelf(pickerId));
+      allow create: if isAdminOrOwner() && isValidPicker(request.resource.data, pickerId);
+      allow update: if isAdminOrOwner() &&
+        isValidPicker(request.resource.data, pickerId) &&
         areImmutableFieldsUnchanged(['id']);
-      allow delete: if true;
+      allow delete: if isAdminOrOwner();
     }
 
-    // 4. Delivery couriers (including self-registration)
+    // 7. Delivery couriers (admin/owner full access; self read; courier self status-only update)
     match /couriers/{courierId} {
-      allow read: if true;
-      allow create: if isValidCourier(request.resource.data, courierId);
+      allow read: if isAdminOrOwner() || isSelf(courierId);
+      allow create: if isAdminOrOwner() && isValidCourier(request.resource.data, courierId);
       allow update: if isValidCourier(request.resource.data, courierId) &&
-        areImmutableFieldsUnchanged(['id']);
-      allow delete: if true;
+        areImmutableFieldsUnchanged(['id']) && (
+          isAdminOrOwner() ||
+          (
+            isCourier() &&
+            isSelf(courierId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+            request.resource.data.status in ['available', 'busy', 'offline']
+          )
+        );
+      allow delete: if isAdminOrOwner();
     }
 
-    // 5. Customer orders
+    // 8. Customer orders (strict RBAC + state transition guards)
     match /orders/{orderId} {
-      allow read: if true;
-      allow create: if isValidOrder(request.resource.data, orderId) &&
-        request.resource.data.status == 'new';
+      allow read: if isAdminOrOwner() ||
+        (isAuthenticated() && resource.data.customerUid == request.auth.uid) ||
+        (isPicker() && resource.data.status in ['new', 'confirmed', 'picking', 'ready']) ||
+        (isCourier() && resource.data.courierId == request.auth.uid);
+
+      allow create: if isAuthenticated() &&
+        isValidOrder(request.resource.data, orderId) &&
+        request.resource.data.customerUid == request.auth.uid &&
+        request.resource.data.status == 'new' &&
+        request.resource.data.paymentStatus == 'pending' &&
+        (!('paidAmount' in request.resource.data) || request.resource.data.paidAmount == 0) &&
+        (!('paidMethod' in request.resource.data) || request.resource.data.paidMethod == null) &&
+        (!('paidAt' in request.resource.data) || request.resource.data.paidAt == null) &&
+        (!('pickerId' in request.resource.data) || request.resource.data.pickerId == null) &&
+        (!('courierId' in request.resource.data) || request.resource.data.courierId == null);
+
       allow update: if isValidOrder(request.resource.data, orderId) &&
-        areImmutableFieldsUnchanged(['id', 'createdAt']);
-      allow delete: if true;
+        areImmutableFieldsUnchanged(['id', 'createdAt', 'customerUid']) && (
+          isAdminOrOwner() ||
+          (isPicker() && isValidPickerOrderUpdate()) ||
+          (isCourier() && isValidCourierOrderUpdate())
+        );
+
+      allow delete: if isOwner();
+    }
+
+    // 9. Immutable audit logs (admin/owner read; append-only create by staff/admin)
+    match /audit_logs/{logId} {
+      allow read: if isAdminOrOwner();
+      allow create: if isStaff() && isValidAuditLog(request.resource.data, logId);
+      allow update, delete: if false;
+    }
+
+    // 10. Immutable stock movement ledger (admin/owner read; append-only create by staff/admin)
+    match /stock_movements/{movId} {
+      allow read: if isAdminOrOwner();
+      allow create: if isStaff() && isValidStockMovement(request.resource.data, movId);
+      allow update, delete: if false;
+    }
+
+    // 11. Immutable loyalty ledger (admin/owner or owning customer read; append-only create by staff/admin)
+    match /loyalty_ledger/{entryId} {
+      allow read: if isAdminOrOwner() ||
+        (isAuthenticated() && resource.data.customerUid == request.auth.uid);
+      allow create: if isStaff() && isValidLoyaltyEntry(request.resource.data, entryId);
+      allow update, delete: if false;
     }
 
     // Default deny all other collections and subcollections
